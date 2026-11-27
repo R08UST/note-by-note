@@ -26,6 +26,7 @@ import { SummaryPanel } from './SummaryPanel'
 import { LatencyCalibrator } from './LatencyCalibrator'
 import { TrainHistory } from './TrainHistory'
 import { usePractice } from './usePractice'
+import { printScore } from './printScore'
 
 const ScoreView = lazy(() => import('./ScoreView').then((mod) => ({ default: mod.ScoreView })))
 const TrainTab = lazy(() => import('./TrainTab').then((mod) => ({ default: mod.TrainTab })))
@@ -1000,6 +1001,14 @@ export function PracticeApp() {
                       <IconButton label="缩小" onClick={() => setScoreZoom((value) => Math.max(0.6, Math.round((value - 0.1) * 10) / 10))}><Glyph d="M3 8 H13" /></IconButton>
                       <button type="button" className="button ghost" onClick={() => setScoreZoom(1)}>适合宽度</button>
                       <IconButton label="放大" onClick={() => setScoreZoom((value) => Math.min(2.2, Math.round((value + 0.1) * 10) / 10))}><Glyph d="M8 3 V13 M3 8 H13" /></IconButton>
+                      <button
+                        type="button"
+                        className="button ghost"
+                        title="排成 A4 页面，在打印窗口里选“另存为 PDF”"
+                        onClick={() => void printScore(piece.xml, piece.titleZh?.trim() || piece.title).catch(() => setScoreMessage('导出 PDF 失败。'))}
+                      >
+                        导出 PDF
+                      </button>
                     </div>
                   </div>
                   {trouble.length > 0 && !runningNow && (

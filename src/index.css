@@ -1105,3 +1105,13 @@ input[type="range"] {
   .score-zoom .button { height: 40px; }
   .score-zoom .button.icon { width: 40px; }
 }
+
+/* The A4 pages printScore lays out stay off screen until the print dialog takes them. */
+.print-sheet { position: fixed; left: -10000px; top: 0; width: 794px; background: #fff; }
+@media print {
+  @page { size: A4; margin: 0; }
+  body > :not(.print-sheet) { display: none !important; }
+  .print-sheet { position: static; }
+  .print-sheet > * { display: block; break-after: page; }
+  .print-sheet > :last-child { break-after: auto; }
+}
