@@ -47,10 +47,12 @@ interface KeyboardProps {
   hints: readonly number[]
   /** Pitches currently sounding in listen mode, coloured by hand. */
   hands?: Readonly<Record<number, 'L' | 'R'>>
+  /** The computer key printed on each key. */
+  labels?: (pitch: number) => string | undefined
   onEvent: (event: PlayedEvent) => void
 }
 
-export function Keyboard({ low, high, pressed, flashes, targets, hints, hands = {}, onEvent }: KeyboardProps) {
+export function Keyboard({ low, high, pressed, flashes, targets, hints, hands = {}, labels = keyLabel, onEvent }: KeyboardProps) {
   const pitches: number[] = []
   for (let pitch = low; pitch <= high; pitch += 1) pitches.push(pitch)
   const whites = pitches.filter((pitch) => !isBlack(pitch))
@@ -101,7 +103,7 @@ export function Keyboard({ low, high, pressed, flashes, targets, hints, hands = 
             onPointerCancel={(event) => release(pitch, event)}
           >
             <span className={pitch % 12 === 0 ? 'key-name is-c' : 'key-name'}>{noteName(pitch)}</span>
-            {keyLabel(pitch) && <kbd>{keyLabel(pitch)}</kbd>}
+            {labels(pitch) && <kbd>{labels(pitch)}</kbd>}
           </button>
         ))}
       </div>
@@ -120,7 +122,7 @@ export function Keyboard({ low, high, pressed, flashes, targets, hints, hands = 
             onPointerUp={(event) => release(pitch, event)}
             onPointerCancel={(event) => release(pitch, event)}
           >
-            {keyLabel(pitch) && <kbd>{keyLabel(pitch)}</kbd>}
+            {labels(pitch) && <kbd>{labels(pitch)}</kbd>}
           </button>
         )
       })}

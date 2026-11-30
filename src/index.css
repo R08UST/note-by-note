@@ -1130,6 +1130,8 @@ input[type="range"] {
 .game-muted:hover { background: #6e3324; }
 
 .game-stage { position: relative; flex: 1 1 auto; min-height: 160px; border-radius: 14px 14px 0 0; overflow: hidden; background: #05040c; }
+/* Keyboard play shows only its lanes: no black keys and no note names. */
+.game.is-lanes > .keybed .key.black, .game.is-lanes > .keybed .key-name { display: none; }
 .game-canvas { display: block; width: 100%; height: 100%; }
 .game > .keybed { flex: none; height: 104px; margin-top: calc(-1 * var(--space-2)); }
 

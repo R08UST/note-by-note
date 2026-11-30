@@ -5,6 +5,7 @@ import type { PlayedEvent, ScoreNote } from '../judge/types'
 import { pitchForCode } from '../midi/keyboardMap'
 import { compilePerformance, type Expression } from '../audio/performance'
 import { MUSIC_MODES, songNotes, type MusicMode } from '../game/music'
+import { laneBounds, laneChart, laneForCode, laneLabel } from '../game/lanes'
 import { selectHands, type HandSelection } from '../modes/hands'
 import { isPopular, pieceTitle, rankSearch, type CatalogPiece } from '../score/catalog'
 import { quarterBeatsPerMeasure, type TimeSignature } from '../score/parseMusicXml'
@@ -32,9 +33,11 @@ interface GamePrefs {
   keys: boolean
   /** What the game plays by itself: the whole song, the other hand, or nothing. */
   music: MusicMode
+  /** Play on four computer keys per hand instead of the piano. */
+  lanes: boolean
 }
 
-const DEFAULT_PREFS: GamePrefs = { noteStyle: 'neon', hitStyle: 'sparks', hands: 'R', speed: 0.8, level: 1, metronome: true, sheet: true, keys: true, music: 'full' }
+const DEFAULT_PREFS: GamePrefs = { noteStyle: 'neon', hitStyle: 'sparks', hands: 'R', speed: 0.8, level: 1, metronome: true, sheet: true, keys: true, music: 'full', lanes: false }
 const PREFS_KEY = 'game-prefs'
 const BEST_KEY = 'game-best'
 
@@ -73,6 +76,10 @@ function sound(event: PlayedEvent) {
 /** Start loading the piano samples. It has to come from a click or a key, as the browser only lets audio start then. */
 function preloadPiano() {
   void import('../audio/engine').then((engine) => engine.ensurePiano())
+}
+
+function flashOf(grade: Grade): 'hit' | 'wrong' | 'miss' {
+  return grade === 'miss' || grade === 'wrong' ? grade : 'hit'
 }
 
 const HANDS: { id: HandSelection; zh: string }[] = [
@@ -128,14 +135,21 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
   // A new note list resets the run, so key the memo on the notes.
   const pieceNotes = piece?.notes
   const pieceExpression = piece?.expression
-  const notes = useMemo(() => (pieceNotes ? selectHands(pieceNotes, prefs.hands) : []), [pieceNotes, prefs.hands])
+  const played = useMemo(() => (pieceNotes ? selectHands(pieceNotes, prefs.hands) : []), [pieceNotes, prefs.hands])
+  const notes = useMemo(() => (prefs.lanes ? laneChart(played) : played), [played, prefs.lanes])
+  /** The written pitch of each note, which a lane hit sounds. */
+  const realPitch = useMemo(() => new Map(played.map((note) => [note.id, note.pitch])), [played])
+  /** Lane key to the written pitch it is sounding. */
+  const laneSound = useRef(new Map<number, number>())
   const byId = useMemo(() => new Map(notes.map((note) => [note.id, note])), [notes])
   const bpm = Math.round(Math.min(200, Math.max(30, (piece?.bpm ?? 100) * prefs.speed)))
   const time = piece?.time ?? { beats: 4, beatType: 4 }
   const countIn = quarterBeatsPerMeasure(time)
   const perfectMs = useMemo(() => timingForExercise(notes, bpm, prefs.level).perfectMs, [notes, bpm, prefs.level])
-  const bounds = keyboardBounds(piece?.notes ?? [])
-  const bestKey = piece ? `${piece.id}|${prefs.hands}` : ''
+  const bounds = prefs.lanes ? laneBounds(prefs.hands) : keyboardBounds(piece?.notes ?? [])
+  // Keyboard scores are kept apart from piano scores.
+  const bestFor = (id: string) => `${id}|${prefs.hands}${prefs.lanes ? '|keys' : ''}`
+  const bestKey = piece ? bestFor(piece.id) : ''
 
   // The run drives the stage and the sheet together. The sheet greys out the hand not being played.
   const run = useMemo<RefObject<ScoreHandle>>(
@@ -237,7 +251,13 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
       const hand = (judgement.noteId && byId.get(judgement.noteId)?.hand) || 'R'
       stageRef.current?.judged(judgement.noteId, judgement.pitch, hand, grade)
       if (judgement.noteId) sheetRef.current?.colorNote(judgement.noteId, scoreColor(judgement))
-      const flash = grade === 'miss' || grade === 'wrong' ? grade : 'hit'
+      // A lane key has no pitch of its own, so a hit sounds the written note until the key comes up.
+      const real = judgement.noteId ? realPitch.get(judgement.noteId) : undefined
+      if (prefs.lanes && prefs.keys && real != null && flashOf(grade) === 'hit') {
+        laneSound.current.set(judgement.pitch, real)
+        sound({ pitch: real, velocity: 96, timeMs: 0, type: 'on' })
+      }
+      const flash = flashOf(grade)
       setFlashes((prev) => ({ ...prev, [judgement.pitch]: flash }))
       window.setTimeout(() => {
         setFlashes((prev) => {
@@ -249,7 +269,7 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
       }, 260)
     }
     seen.current = list.length
-  }, [drill.judgements, perfectMs, byId])
+  }, [drill.judgements, perfectMs, byId, realPitch, prefs.lanes, prefs.keys])
 
   // MIDI, the computer keyboard and the on-screen keys all come through here.
   inputRef.current = (event) => {
@@ -263,16 +283,24 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
       return next
     })
     stageRef.current?.key(event.pitch, event.type === 'on')
-    if (prefs.keys) sound(event)
+    if (prefs.lanes) {
+      const real = laneSound.current.get(event.pitch)
+      if (event.type === 'off' && real != null) {
+        laneSound.current.delete(event.pitch)
+        sound({ ...event, pitch: real })
+      }
+    } else if (prefs.keys) sound(event)
     drill.push(event)
   }
 
   useEffect(() => {
-    if (!active || !keyboardEnabled) return
+    // Keyboard play needs the computer keys even when 设置 has them off for the piano.
+    if (!active || (!keyboardEnabled && !prefs.lanes)) return
+    const codePitch = prefs.lanes ? laneForCode : pitchForCode
     const held = new Set<string>()
     const down = (event: KeyboardEvent) => {
       if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event.target)) return
-      const pitch = pitchForCode(event.code)
+      const pitch = codePitch(event.code)
       if (pitch == null || held.has(event.code)) return
       held.add(event.code)
       event.preventDefault()
@@ -281,7 +309,7 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
     }
     const up = (event: KeyboardEvent) => {
       if (!held.delete(event.code)) return
-      const pitch = pitchForCode(event.code)
+      const pitch = codePitch(event.code)
       if (pitch == null) return
       const played: PlayedEvent = { pitch, velocity: 0, timeMs: performance.now(), type: 'off' }
       inputRef.current(played)
@@ -292,7 +320,7 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
     }
-  }, [active, keyboardEnabled, inputRef])
+  }, [active, keyboardEnabled, inputRef, prefs.lanes])
 
   const songs = useMemo(() => {
     const text = query.trim()
@@ -326,7 +354,7 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
         <span>{pieceTitle(entry)}</span>
         <small>
           {entry.level} · {entry.composer}
-          {best[`${entry.id}|${prefs.hands}`] ? ` · 最高 ${best[`${entry.id}|${prefs.hands}`]}` : ''}
+          {best[bestFor(entry.id)] ? ` · 最高 ${best[bestFor(entry.id)]}` : ''}
         </small>
         {loadingId === entry.id && <em>加载中…</em>}
       </button>
@@ -336,7 +364,7 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
   const handZh = HANDS.find((item) => item.id === prefs.hands)?.zh ?? ''
 
   return (
-    <section className={`game skin-${prefs.noteStyle}${running ? " is-running" : ""}`} aria-label="游戏">
+    <section className={`game skin-${prefs.noteStyle}${running ? " is-running" : ""}${prefs.lanes ? " is-lanes" : ""}`} aria-label="游戏">
       <div className="game-bar">
         <button type="button" className="game-song" disabled={running} onClick={() => setPicking(true)}>
           <span>{piece?.title ?? '选一首歌'}</span>
@@ -349,6 +377,13 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
             </button>
           ))}
         </div>
+        <label title="钢琴：用 MIDI 键盘或屏幕上的琴键弹真实的音。电脑键盘：每只手 4 个键，左手 Q W E R（或 A S D F），右手 U I O P（或 J K L ;）。和弦只弹一个音，音按旋律的高低走向落在 4 条道上。">
+          操作
+          <select value={prefs.lanes ? 'lanes' : 'piano'} disabled={running} onChange={(event) => update({ lanes: event.target.value === 'lanes' })}>
+            <option value="piano">钢琴</option>
+            <option value="lanes">电脑键盘</option>
+          </select>
+        </label>
         <label>
           速度
           <select value={prefs.speed} disabled={running} onChange={(event) => update({ speed: Number(event.target.value) })}>
@@ -546,6 +581,7 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
         flashes={flashes}
         targets={running ? drill.current.map((note) => note.pitch) : []}
         hints={[]}
+        labels={prefs.lanes ? laneLabel : undefined}
         onEvent={(event) => {
           inputRef.current(event)
         }}
