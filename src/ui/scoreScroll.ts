@@ -95,3 +95,24 @@ export function scrollCursorIntoView(cursor: HTMLElement): void {
   const gap = line.height + GAP > free ? 0 : GAP
   frame.scrollTop = Math.max(0, frame.scrollTop + line.top - top - gap)
 }
+
+/** How far in from the left edge a sideways strip keeps the cursor, so the bars ahead stay in view. */
+export const STRIP_LEAD = 0.25
+
+/**
+ * The scroll position that puts the cursor `STRIP_LEAD` of the way into a sideways strip,
+ * or null when it is already there. Positions are on screen, as from getBoundingClientRect.
+ */
+export function stripScrollTarget(cursorLeft: number, frameLeft: number, frameWidth: number, scrollLeft: number): number | null {
+  const shift = cursorLeft - frameLeft - frameWidth * STRIP_LEAD
+  if (Math.abs(shift) < 4) return null
+  return Math.max(0, scrollLeft + shift)
+}
+
+/** Slide a one-line strip sideways so the cursor keeps the next bars in view. */
+export function scrollStripToCursor(cursor: HTMLElement): void {
+  const frame = cursor.closest('.score-host')?.parentElement
+  if (!frame) return
+  const target = stripScrollTarget(cursor.getBoundingClientRect().left, frame.getBoundingClientRect().left, frame.clientWidth, frame.scrollLeft)
+  if (target != null) frame.scrollTo({ left: target, behavior: 'smooth' })
+}

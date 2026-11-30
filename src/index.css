@@ -1115,3 +1115,75 @@ input[type="range"] {
   .print-sheet > * { display: block; break-after: page; }
   .print-sheet > :last-child { break-after: auto; }
 }
+
+/* 游戏: a falling-note stage over a keybed of the same width, so each note lands on its key. */
+.tab-panel:has(.game) { overflow: hidden; }
+.game { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.game-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) 14px; color: var(--muted); font-size: var(--font-sm); }
+.game-bar label { display: inline-flex; align-items: center; gap: 6px; }
+.game-bar select { background: var(--bg-sunken); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; }
+.game-song { display: inline-flex; align-items: baseline; gap: 8px; max-width: 22rem; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg-sunken); color: var(--ink); }
+.game-song span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.game-song small { color: var(--amber); flex: none; }
+.game-check input { accent-color: var(--amber); }
+.game-muted { padding: 3px 10px; border-radius: 999px; background: #5a2a1e; color: #ffd2c4; text-decoration: none; font-weight: 650; }
+.game-muted:hover { background: #6e3324; }
+
+.game-stage { position: relative; flex: 1 1 auto; min-height: 160px; border-radius: 14px 14px 0 0; overflow: hidden; background: #05040c; }
+.game-canvas { display: block; width: 100%; height: 100%; }
+.game > .keybed { flex: none; height: 104px; margin-top: calc(-1 * var(--space-2)); }
+
+.game-hud { position: absolute; inset: 12px 16px auto; display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; color: #fff; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.6); font-variant-numeric: tabular-nums; }
+.game-score { font-size: 1.6rem; font-weight: 800; letter-spacing: 0.02em; }
+.game-acc { font-size: 1.1rem; font-weight: 700; opacity: 0.85; }
+.game-combo { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; font-size: 3.2rem; font-weight: 900; line-height: 1; color: #ffe27a; animation: game-pop 0.18s ease-out; }
+.game-combo small { font-size: 0.8rem; letter-spacing: 0.3em; color: #fff; }
+.game-count { position: absolute; inset: 0; display: grid; place-items: center; font-size: 7rem; font-weight: 900; color: #fff; text-shadow: 0 0 30px rgba(255, 255, 255, 0.5); pointer-events: none; animation: game-pop 0.25s ease-out; }
+@keyframes game-pop { from { transform: translateX(var(--pop-x, 0)) scale(1.35); opacity: 0.4; } }
+.game-combo { --pop-x: -50%; }
+
+.game-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 20px; text-align: center; color: #fff; background: rgba(5, 4, 12, 0.55); backdrop-filter: blur(3px); }
+.game-overlay h2 { margin: 0; font-family: var(--serif); font-size: 2rem; }
+.game-overlay p { margin: 0; color: rgba(255, 255, 255, 0.8); }
+.game-overlay .game-hint { font-size: var(--font-sm); color: rgba(255, 255, 255, 0.6); }
+.game-go { min-width: 9rem; height: 48px; font-size: 1.15rem; }
+.game-rank { font-size: 6.5rem; font-weight: 900; line-height: 1; color: #c3cad8; animation: game-pop 0.4s ease-out; }
+.game-rank.rank-S { color: #ffc94d; text-shadow: 0 0 22px rgba(255, 190, 70, 0.6); }
+.game-rank.rank-A { color: #5fd3ff; }
+.game-rank.rank-B { color: #7ee08a; }
+.game-final { font-size: 2.2rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.game-new-best { color: #ffe27a !important; font-weight: 800; }
+.game-counts { display: grid; grid-template-columns: repeat(3, minmax(6.5rem, auto)); gap: 6px 18px; margin: 6px 0; }
+.game-counts div { display: flex; justify-content: space-between; gap: 10px; }
+.game-counts dt { color: rgba(255, 255, 255, 0.65); font-size: var(--font-sm); }
+.game-counts dd { margin: 0; font-weight: 750; font-variant-numeric: tabular-nums; }
+.game-counts .is-perfect dt { color: #ffd84d; }
+.game-counts .is-great dt { color: #5fd3ff; }
+.game-counts .is-good dt { color: #7ee08a; }
+.game-counts .is-miss dt { color: #ff5d5d; }
+.game-actions { display: flex; gap: var(--space-2); }
+
+.game-picker { position: absolute; inset: 0; overflow: auto; padding: 14px 16px; background: rgba(12, 10, 16, 0.94); color: var(--ink); }
+.game-picker-head { position: sticky; top: -14px; display: flex; gap: var(--space-2); padding: 0 0 10px; background: inherit; }
+.game-picker-head input { flex: 1; background: var(--bg-sunken); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font-size: 1rem; }
+.game-picker h3 { margin: 12px 0 6px; color: var(--muted); font-size: var(--font-sm); font-weight: 650; }
+.game-picker ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 6px; }
+.game-song-row { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-sunken); color: var(--ink); text-align: left; }
+.game-song-row:not(:disabled):hover { border-color: var(--amber); }
+.game-song-row small { color: var(--muted); }
+.game-song-row em { color: var(--amber); font-style: normal; font-size: var(--font-sm); }
+
+@media (prefers-reduced-motion: reduce) {
+  .game-combo, .game-count, .game-rank { animation: none; }
+}
+/* The light skins need dark numbers. */
+.game.skin-candy .game-hud, .game.skin-ink .game-hud { color: #2a1f24; text-shadow: none; }
+.game.skin-candy .game-combo { color: #e2457f; }
+.game.skin-ink .game-combo { color: #b5402a; }
+.game.skin-candy .game-count, .game.skin-ink .game-count { color: #2a1f24; text-shadow: 0 0 24px rgba(255, 255, 255, 0.9); }
+.game.skin-candy .game-combo small, .game.skin-ink .game-combo small { color: #2a1f24; }
+/* One long line of the score, sliding left with the music. Its height is the drawn line, so no marks are cut off. */
+.game-sheet { flex: none; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; border-radius: 14px; background: var(--paper); color: var(--paper-ink); }
+.game-sheet::-webkit-scrollbar { display: none; }
+/* Room after the last bar, so the end of the piece can still slide to the cursor's spot. */
+.game-sheet .score-host { width: max-content; min-height: 0; padding: 0 75vw 0 8px; }

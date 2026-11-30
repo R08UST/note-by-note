@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { scrollCursorIntoView, stickyTopInset, systemBox } from './scoreScroll'
+import { scrollCursorIntoView, stickyTopInset, stripScrollTarget, systemBox } from './scoreScroll'
 
 function rect(top: number, height: number) {
   return {
@@ -159,5 +159,20 @@ describe('score scroll', () => {
     const { cursor } = build()
     stub(cursor, 300, 120)
     expect(systemBox(cursor)).toBeNull()
+  })
+})
+
+describe('stripScrollTarget', () => {
+  it('scrolls the cursor to a quarter of the way in', () => {
+    // A 1000 px strip with the cursor 700 px in: move it to 250 px.
+    expect(stripScrollTarget(700, 0, 1000, 100)).toBe(550)
+  })
+
+  it('leaves the strip alone when the cursor is already in place', () => {
+    expect(stripScrollTarget(252, 0, 1000, 300)).toBeNull()
+  })
+
+  it('never scrolls before the start', () => {
+    expect(stripScrollTarget(50, 0, 1000, 100)).toBe(0)
   })
 })

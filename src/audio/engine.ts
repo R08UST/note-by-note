@@ -120,8 +120,9 @@ function nameOf(pitch: number): string {
   return tone?.Frequency(pitch, 'midi').toNote() ?? 'C4'
 }
 
+/** Sound a key the player pressed. The caller decides whether keys should sound at all. */
 export async function monitorNote(pitch: number, velocity: number, on: boolean): Promise<void> {
-  if (!audioPrefs.monitor || audioPrefs.muted) return
+  if (audioPrefs.muted) return
   await ensurePiano()
   if (!piano) return
   const Tone = await toneModule()
@@ -358,14 +359,14 @@ export function setDemoTempo(bpm: number): void {
   if (tone) tone.Transport.bpm.value = Math.max(40, bpm)
 }
 
-/** Notes for the hand the player is not practicing, scheduled on the already running transport. */
+/** Notes for the hand the player is not practicing, scheduled on the already running transport. The caller decides whether to accompany. */
 export async function scheduleAccompaniment(
   notes: readonly DemoNote[],
   bpm: number,
   countInBeats: number,
   startBeat: number,
 ): Promise<() => void> {
-  if (!audioPrefs.accompany || audioPrefs.muted || notes.length === 0) return () => {}
+  if (audioPrefs.muted || notes.length === 0) return () => {}
   await ensurePiano()
   const Tone = await toneModule()
   const quarter = 60 / bpm

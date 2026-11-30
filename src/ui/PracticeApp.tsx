@@ -30,6 +30,7 @@ import { printScore } from './printScore'
 
 const ScoreView = lazy(() => import('./ScoreView').then((mod) => ({ default: mod.ScoreView })))
 const TrainTab = lazy(() => import('./TrainTab').then((mod) => ({ default: mod.TrainTab })))
+const GameTab = lazy(() => import('./GameTab').then((mod) => ({ default: mod.GameTab })))
 
 const OmrTab = lazy(() => import('../omr/OmrTab'))
 
@@ -132,6 +133,7 @@ export function PracticeApp() {
   const fileRef = useRef<HTMLInputElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const trainInput = useRef<(event: PlayedEvent) => void>(() => {})
+  const gameInput = useRef<(event: PlayedEvent) => void>(() => {})
   const calibrateInput = useRef<((event: PlayedEvent) => void) | null>(null)
   const bindCalibrator = useCallback((push: ((event: PlayedEvent) => void) | null) => {
     calibrateInput.current = push
@@ -218,7 +220,7 @@ export function PracticeApp() {
   }, [])
 
   useEffect(() => {
-    const needLibrary = tab === 'practice' && (piece == null || pickerOpen || lastLibraryId !== '')
+    const needLibrary = tab === 'game' || (tab === 'practice' && (piece == null || pickerOpen || lastLibraryId !== ''))
     if (!needLibrary || catalogReady) return
     void fetch(new URL('pieces/manifest.json', document.baseURI).href)
       .then(async (response) => {
@@ -351,11 +353,13 @@ export function PracticeApp() {
       inputId,
       (event, port) => {
         if (event.type === 'on') setLastMidi({ pitch: event.pitch, port })
-        if (audioPrefs.monitor) {
+        // 游戏 sounds keys itself, with its own switch.
+        if (audioPrefs.monitor && tabRef.current !== 'game') {
           void import('../audio/engine').then((engine) => engine.monitorNote(event.pitch, event.velocity, event.type === 'on'))
         }
         if (calibrateInput.current) calibrateInput.current(event)
         else if (tabRef.current === 'train') trainInput.current(event)
+        else if (tabRef.current === 'game') gameInput.current(event)
         else practice.handleInput(event)
       },
       (down) => {
@@ -1167,6 +1171,34 @@ export function PracticeApp() {
           continuous={continuous}
           onContinuous={setContinuous}
         />
+          </Suspense>
+        </div>
+      )}
+
+      {tab === 'game' && (
+        <div className="tab-panel">
+          <Suspense fallback={<p className="panel">正在打开游戏…</p>}>
+            <GameTab
+              active={tab === 'game'}
+              keyboardEnabled={keyboardEnabled}
+              latencyOffsetMs={latencyOffsetMs}
+              piece={
+                piece
+                  ? {
+                      id: piece.id,
+                      title: piece.titleZh?.trim() || piece.title,
+                      xml: piece.xml,
+                      notes,
+                      time: parsed.score?.timeSignature ?? { beats: 4, beatType: 4 },
+                      bpm: parsed.score?.tempos[0]?.bpm ?? null,
+                    }
+                  : null
+              }
+              catalog={catalog}
+              onPick={(entry) => openCatalogPiece(entry)}
+              inputRef={gameInput}
+              silent={sound.muted || sound.piano === 0}
+            />
           </Suspense>
         </div>
       )}

@@ -21,6 +21,23 @@ export function keyboardBounds(notes: ScoreNote[]): { low: number; high: number 
   return { low, high }
 }
 
+/**
+ * Where a key sits on the keybed, as fractions of its width. White keys share the row
+ * evenly, and a black key is centred on the edge after the white key below it.
+ */
+export function keyLane(pitch: number, low: number, high: number): { left: number; width: number; black: boolean } {
+  let whites = 0
+  let below = -1
+  for (let key = low; key <= high; key += 1) {
+    if (isBlack(key)) continue
+    if (key <= pitch) below = whites
+    whites += 1
+  }
+  if (!isBlack(pitch)) return { left: below / whites, width: 1 / whites, black: false }
+  const width = 0.58 / whites
+  return { left: (below + 1) / whites - width / 2, width, black: true }
+}
+
 interface KeyboardProps {
   low: number
   high: number
@@ -89,8 +106,8 @@ export function Keyboard({ low, high, pressed, flashes, targets, hints, hands = 
         ))}
       </div>
       {blacks.map((pitch) => {
-        const before = whites.indexOf(pitch - 1)
-        const center = ((before + 1) / whites.length) * 100
+        const lane = keyLane(pitch, low, high)
+        const center = (lane.left + lane.width / 2) * 100
         return (
           <button
             key={pitch}

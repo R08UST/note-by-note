@@ -30,6 +30,8 @@ interface DrillOptions {
   match: (played: number, upcoming: ScoreNote[]) => number
   /** `touches` holds one press per hit note: when, how hard, and when it came up. */
   onDone: (summary: RunSummary, judgements: Judgement[], touches: Touch[]) => void
+  /** Called once the clock is running for a strict take, so sound can be scheduled on it. */
+  onStart?: () => void
 }
 
 export function useDrill({
@@ -45,6 +47,7 @@ export function useDrill({
   scoreRef,
   match,
   onDone,
+  onStart,
 }: DrillOptions) {
   const [status, setStatus] = useState<'idle' | 'countin' | 'playing' | 'finished'>('idle')
   const [judgements, setJudgements] = useState<Judgement[]>([])
@@ -64,6 +67,8 @@ export function useDrill({
   const perfectRef = useRef(80)
   const onDoneRef = useRef(onDone)
   onDoneRef.current = onDone
+  const onStartRef = useRef(onStart)
+  onStartRef.current = onStart
   const matchRef = useRef(match)
   matchRef.current = match
   const runRef = useRef({ bpm, countIn: 4, timing, notes })
@@ -191,6 +196,7 @@ export function useDrill({
     await startMetronome(bpm, countIn, metronome)
     const phase: string = statusRef.current
     if (phase !== 'countin') return
+    onStartRef.current?.()
     const loop = () => {
       if (statusRef.current !== 'countin' && statusRef.current !== 'playing') return
       const scoreMs = toScoreTimeMs(transportSeconds() * 1000, runRef.current.countIn, runRef.current.bpm)

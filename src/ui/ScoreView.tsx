@@ -7,7 +7,7 @@ import { mapNotesToHeads, UNDRAWN_MEASURE } from '../score/mapNotes'
 import { markNotes } from '../modes/marks'
 import { collectHeads } from '../score/osmdHeads'
 import { normalizeForOsmd } from '../score/mxl'
-import { scrollCursorIntoView } from './scoreScroll'
+import { scrollCursorIntoView, scrollStripToCursor } from './scoreScroll'
 
 export interface ScoreHandle {
   prepare(hands: HandSelection, beat: number): void
@@ -38,6 +38,10 @@ interface ScoreViewProps {
   zoom?: number
   /** Changes when the frame is resized by layout, such as entering focus mode. */
   layoutKey?: string | number
+  /** Draw the piece title above the first line. */
+  title?: boolean
+  /** Draw the piece as one long line at `zoom` that slides sideways with the cursor. */
+  strip?: boolean
 }
 
 interface Entry {
@@ -83,7 +87,7 @@ function scrollFrame(cursor: HTMLElement) {
   scrollCursorIntoView(cursor)
 }
 
-export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, onNote, zoom = 1, layoutKey = 0 }: ScoreViewProps) {
+export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, onNote, zoom = 1, layoutKey = 0, title = true, strip = false }: ScoreViewProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const osmdRef = useRef<OpenSheetMusicDisplay | null>(null)
   const stepsRef = useRef<(number | null)[]>([])
@@ -105,6 +109,8 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
   const spanRef = useRef(span)
   const beatRef = useRef<number | null>(null)
   const zoomRef = useRef(zoom)
+  const stripRef = useRef(strip)
+  stripRef.current = strip
   const fitRef = useRef(1)
   const naturalRef = useRef(0)
   const readyRef = useRef(false)
@@ -177,7 +183,7 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
       if (grace) placeCursorOnGrace(image, grace)
     }
     const element = cursor.cursorElement
-    if (element) requestAnimationFrame(() => scrollFrame(element))
+    if (element) requestAnimationFrame(() => (stripRef.current ? scrollStripToCursor(element) : scrollFrame(element)))
   }
   const seekRef = useRef(seek)
   seekRef.current = seek
@@ -212,7 +218,8 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
     const osmd = new OpenSheetMusicDisplay(host, {
       autoResize: false,
       backend: 'svg',
-      drawTitle: true,
+      drawTitle: title,
+      renderSingleHorizontalStaffline: strip,
       drawSubtitle: false,
       drawComposer: false,
       drawPartNames: false,
@@ -239,12 +246,22 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
       }
       try {
         await osmd.load(normalizeForOsmd(xml))
+        if (strip) {
+          // A strip has no page around it. Drop the top margin, and keep just enough below for pedal marks.
+          osmd.EngravingRules.PageTopMargin = 0
+          osmd.EngravingRules.PageTopMarginNarrow = 0
+          osmd.EngravingRules.PageBottomMargin = 1.5
+        }
         if (cancelled) return
-        osmd.Zoom = 1
+        osmd.Zoom = strip ? zoomRef.current : 1
         osmd.render()
         const drawn = host.querySelector('svg')
         const natural = drawn ? Number.parseFloat(drawn.getAttribute('width') || '') || drawn.getBoundingClientRect().width : 0
-        if (natural > 8) {
+        if (strip) {
+          // One long line is never fitted to the width. It scrolls instead.
+          fitRef.current = 1
+          naturalRef.current = 0
+        } else if (natural > 8) {
           naturalRef.current = natural
           fitRef.current = Math.max(0.35, (host.clientWidth - 12) / natural)
           osmd.Zoom = fitRef.current * zoomRef.current
@@ -411,7 +428,7 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
       }
       host.replaceChildren()
     }
-  }, [xml])
+  }, [xml, title, strip])
 
   useEffect(() => {
     markSpan()
