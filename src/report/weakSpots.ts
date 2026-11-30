@@ -171,16 +171,17 @@ export interface MeasureHistory {
 }
 
 /**
- * For each measure, how many of the recent runs (newest first) that played it flagged it
- * as weak, so a spot that keeps coming back stands out from a one-off slip.
+ * For each measure, how many of the latest `recent` runs (newest first) that played it
+ * flagged it as weak, so a spot that keeps coming back stands out from a one-off slip.
+ * Each measure counts only the runs that covered it, so looping one passage many times
+ * neither forgets nor clears the trouble left elsewhere in the piece.
  */
 export function weakHistory(runs: readonly WeakHistoryRun[], recent = 5): Map<number, MeasureHistory> {
   const out = new Map<number, MeasureHistory>()
-  const window = runs.slice(0, recent)
-  const measures = new Set(window.flatMap(flagged))
-  for (const measure of measures) {
-    const played = window.filter((run) => covers(run, measure))
-    out.set(measure, { flagged: played.filter((run) => flagged(run).includes(measure)).length, played: played.length })
+  for (const measure of new Set(runs.flatMap(flagged))) {
+    const played = runs.filter((run) => covers(run, measure)).slice(0, recent)
+    const count = played.filter((run) => flagged(run).includes(measure)).length
+    if (count > 0) out.set(measure, { flagged: count, played: played.length })
   }
   return out
 }
@@ -206,14 +207,12 @@ export interface TroubleSpot extends MeasureHistory {
 
 /**
  * Measures that keep going wrong across the recent saved runs, worst first, so practice
- * can start on them before playing the whole piece. With only one or two runs saved,
- * one flag is enough; after that a measure must come back at least twice.
+ * can start on them before playing the whole piece. While a measure has been played only
+ * once or twice, one flag is enough; after that it must come back at least twice.
  */
 export function troubleSpots(runs: readonly WeakHistoryRun[], recent = 10, limit = 4): TroubleSpot[] {
-  const window = runs.slice(0, recent)
-  const min = window.length >= 3 ? 2 : 1
-  return [...weakHistory(window, recent).entries()]
-    .filter(([, item]) => item.flagged >= min)
+  return [...weakHistory(runs, recent).entries()]
+    .filter(([, item]) => item.flagged >= (item.played >= 3 ? 2 : 1))
     .map(([measure, item]) => ({ measure, ...item }))
     .sort((a, b) => b.flagged - a.flagged || b.flagged / b.played - a.flagged / a.played || a.measure - b.measure)
     .slice(0, limit)

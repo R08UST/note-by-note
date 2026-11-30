@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Judge, computeWindows } from './judge'
 import type { PlayedEvent, ScoreNote } from './types'
+import { markNotes } from '../modes/marks'
 
 function note(partial: Partial<ScoreNote> & Pick<ScoreNote, 'id' | 'pitch' | 'beat'>): ScoreNote {
   return {
@@ -219,5 +220,23 @@ describe('optional strikes from printed marks', () => {
   it('does not show an optional strike as the next note to play', () => {
     const judge = new Judge([required, optional], { bpm: 60 })
     expect(judge.upcoming().map((item) => item.id)).toEqual(['w'])
+  })
+})
+
+describe('Judge with a trill off the expanded grid', () => {
+  it('credits the trill keys instead of calling them wrong or extra', () => {
+    const notes = markNotes(
+      [
+        note({ id: 'a', pitch: 62, beat: 0, duration: 2, ornament: { kind: 'trill', upper: 64, lower: 60 } }),
+        note({ id: 'b', pitch: 60, beat: 2 }),
+      ],
+      true,
+    )
+    const judge = new Judge(notes, { bpm: 60 })
+    const results = [0, 70, 140, 210, 280, 350, 420, 490, 560, 630, 700].flatMap((timeMs, index) =>
+      judge.push(on(index % 2 ? 64 : 62, timeMs)),
+    )
+    expect(results.filter((item) => item.result !== 'hit')).toEqual([])
+    expect(judge.push(on(60, 2000))[0]).toMatchObject({ noteId: 'b', result: 'hit' })
   })
 })

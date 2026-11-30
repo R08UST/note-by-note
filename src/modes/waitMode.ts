@@ -131,7 +131,9 @@ export class WaitMode {
     // written note the line stands on, and a trill's alternations walk across the whole
     // note. Only the optional ones are accepted out of turn, so a written note is never
     // consumed by a key meant for another beat.
-    const match = this.matchIn(this.groups[this.index], event.pitch) ?? this.matchMark(event.pitch)
+    const direct = this.matchIn(this.groups[this.index], event.pitch)
+    const marks = direct ? [] : this.nearMarks(event.pitch)
+    const match = direct ?? marks.find((note) => !this.hit.has(note.id))
     if (match) {
       this.hit.add(match.id)
       if (!match.optional) this._hitTimes.set(match.id, event.timeMs)
@@ -140,6 +142,9 @@ export class WaitMode {
       this.advancePastFinished()
       return [judgement]
     }
+    // A trill or tremolo played faster or longer than the strikes it was expanded
+    // into. Its keys are still the ornament, not a slip, so they are let through.
+    if (marks.length > 0) return []
     // A tone already struck here is the same key pressed again, not a slip. A chord
     // is often played one hand first and both hands after, and that second press of
     // a tone still down must not drop the hits and send the line back a measure.
@@ -169,18 +174,22 @@ export class WaitMode {
   }
 
   /**
-   * A strike a printed mark added, anywhere in the score.
+   * Strikes of this pitch that a printed mark added near the cursor.
    *
    * These strikes are optional, so the cursor never waits on one and the line has
    * usually moved past the group it sits in by the time the player strikes it: a
-   * mordent's lead-ins are several groups before the written note, and a trill's
-   * alternations run across the whole note. Matching one is a hit and skipping one is
-   * never a miss, so taking one wherever it is played cannot consume a written note
-   * out of turn. A grace note is left out, because wait mode reads that small
-   * notehead in its own order.
+   * mordent's lead-ins sit before the written note the line stands on, and a trill's
+   * alternations run across the note the line just left. So a mark counts from half a
+   * beat before the previous attack up to the attack after the current one. Marks
+   * further away are left alone, so an ornament elsewhere in the piece never hides a
+   * slip. A grace note is left out, because wait mode reads that small notehead in
+   * its own order.
    */
-  private matchMark(pitch: number): ScoreNote | undefined {
-    return this.optionalMarks.find((note) => !this.hit.has(note.id) && note.pitch === pitch)
+  private nearMarks(pitch: number): ScoreNote[] {
+    const beatOf = (group: ScoreNote[] | undefined) => (group ? (group[0].anchorBeat ?? group[0].beat) : undefined)
+    const from = (beatOf(this.groups[this.index - 1]) ?? beatOf(this.groups[this.index]) ?? 0) - 0.5
+    const to = beatOf(this.groups[this.index + 1]) ?? Number.POSITIVE_INFINITY
+    return this.optionalMarks.filter((note) => note.pitch === pitch && note.beat >= from && note.beat < to)
   }
 
   /** Step forward over every group whose required notes are all hit. */

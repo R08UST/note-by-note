@@ -15,8 +15,12 @@ import { quarterBeatsPerMeasureAt } from '../score/parseMusicXml'
 import { recentRuns, saveRun, type RunRecord } from '../storage/db'
 import { findWeakSpots } from '../report/weakSpots'
 
-/** Saved runs of the piece kept for the report's weak-spot history. */
-const HISTORY_RUNS = 10
+/**
+ * Saved runs of the piece kept for the weak-spot history. Each measure looks back over
+ * the runs that played it, so this must reach past many loop passes on one passage.
+ * ponytail: a fixed cap, page by measure if a piece ever collects more runs than this.
+ */
+const HISTORY_RUNS = 300
 import { timingForExercise } from '../train/timing'
 import { MISS_CUSHION_MS, mapPerformanceToTransportMs, toScoreTimeMs } from '../transport/clock'
 import { audioPrefs } from '../audio/prefs'

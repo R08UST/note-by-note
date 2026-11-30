@@ -419,6 +419,28 @@ describe('printed expression', () => {
     expect(parsed.notes[0].ornament).toMatchObject({ upper: 67, lower: 64 })
   })
 
+  it('takes an accidental printed with the ornament over the key signature', () => {
+    const note = (step: string, ornaments: string) =>
+      `<note><pitch><step>${step}</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type><notations><ornaments>${ornaments}</ornaments></notations></note>`
+    const parsed = parseMusicXml(
+      score(
+        measure(
+          1,
+          attributes +
+            note('E', '<trill-mark/><accidental-mark>sharp</accidental-mark>') +
+            note('D', '<mordent/><accidental-mark>sharp</accidental-mark>') +
+            note('D', '<inverted-turn/><accidental-mark placement="above">flat</accidental-mark>'),
+        ),
+      ),
+    )
+    // E trills to F sharp; D's mordent dips to C sharp; the inverted turn keeps C and flattens E.
+    expect(parsed.notes.map((item) => item.ornament)).toEqual([
+      { kind: 'trill', upper: 66, lower: 62 },
+      { kind: 'mordent', upper: 64, lower: 61 },
+      { kind: 'inverted-turn', upper: 63, lower: 60 },
+    ])
+  })
+
   it('leaves every expression list empty when the score prints none', () => {
     const parsed = parseMusicXml(BUNDLED_PIECES[0].xml)
     expect(parsed.dynamics).toEqual([])

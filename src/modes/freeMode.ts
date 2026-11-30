@@ -215,6 +215,12 @@ export class FreeMode {
       return [judgement]
     }
 
+    // 6b. One more trill or tremolo alternation than the strikes it was expanded into
+    // is still the ornament, not a slip.
+    if (this.optionalMarks.some((note) => note.pitch === event.pitch && note.beat >= currentBeat - 4 && note.beat <= currentBeat + 0.5)) {
+      return []
+    }
+
     // 7. Two keys in a row that follow the score further ahead mean the player dropped a run of
     // notes (typical in fast sixteenths): jump there instead of calling every later key wrong.
     if (prevWrong) {

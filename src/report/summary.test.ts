@@ -100,7 +100,7 @@ describe('summarize with printed marks', () => {
     expect(report.unplayed).toBe(0)
   })
 
-  it('counts an optional strike when the player does play it', () => {
+  it('counts a played ornament strike as part of its written note, not as an extra hit', () => {
     const notes = [
       { ...base, id: 'a', pitch: 60, beat: 0 },
       { ...base, id: 'a~m0', pitch: 64, beat: 0, optional: true },
@@ -109,7 +109,7 @@ describe('summarize with printed marks', () => {
       { noteId: 'a', pitch: 60, result: 'hit', offsetMs: 0 },
       { noteId: 'a~m0', pitch: 64, result: 'hit', offsetMs: 0 },
     ])
-    expect(report.hits).toBe(2)
+    expect(report.hits).toBe(1)
     expect(report.hitRate).toBe(1)
   })
 })

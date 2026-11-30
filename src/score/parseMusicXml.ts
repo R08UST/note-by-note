@@ -119,16 +119,26 @@ function keyAlterations(fifths: number): Map<string, number> {
  * The scale step above or below a written pitch, using the key signature so a trill
  * on F in G major alternates with G, not with G flat.
  */
-function stepFrom(pitch: number, fifths: number, direction: 1 | -1): number {
+function stepFrom(
+  pitch: number,
+  fifths: number,
+  direction: 1 | -1,
+  written?: { step: string; octave: number },
+  alter?: number,
+): number {
   const alterations = keyAlterations(fifths)
   const pitchClass = ((pitch % 12) + 12) % 12
+  // The written step and octave, when the note has them, are what the engraver spelled,
+  // so B sharp steps up to C sharp rather than to D.
+  const spelled = LETTERS.indexOf((written?.step ?? '') as (typeof LETTERS)[number])
   // MIDI octave 0 starts at C0 = 12, so the printed octave is one less.
-  const octave = Math.floor(pitch / 12) - 1
-  // Which printed letter this pitch most likely is. An altered note keeps the letter
-  // of its natural spelling, which is what the engraver wrote.
-  let letterIndex = 0
-  let best = Infinity
+  const octave = spelled >= 0 && written ? written.octave : Math.floor(pitch / 12) - 1
+  // Otherwise guess the printed letter. An altered note keeps the letter of its
+  // natural spelling, which is what the engraver wrote.
+  let letterIndex = Math.max(0, spelled)
+  let best = spelled >= 0 ? -1 : Infinity
   LETTERS.forEach((letter, index) => {
+    if (spelled >= 0) return
     const natural = LETTER_SEMITONE[index] + (alterations.get(letter) ?? 0)
     const distance = Math.abs(((natural - pitchClass + 12) % 12))
     if (distance < best) {
@@ -139,7 +149,18 @@ function stepFrom(pitch: number, fifths: number, direction: 1 | -1): number {
   const nextIndex = (letterIndex + direction + 7) % 7
   const nextOctave = octave + (direction === 1 ? (letterIndex === 6 ? 1 : 0) : letterIndex === 0 ? -1 : 0)
   const nextLetter = LETTERS[nextIndex]
-  return (nextOctave + 1) * 12 + LETTER_SEMITONE[nextIndex] + (alterations.get(nextLetter) ?? 0)
+  return (nextOctave + 1) * 12 + LETTER_SEMITONE[nextIndex] + (alter ?? alterations.get(nextLetter) ?? 0)
+}
+
+/** Semitones an `accidental-mark` printed with an ornament puts on its neighbour note. */
+const ACCIDENTAL_MARK: Record<string, number> = {
+  sharp: 1,
+  natural: 0,
+  flat: -1,
+  'double-sharp': 2,
+  'sharp-sharp': 2,
+  'flat-flat': -2,
+  'double-flat': -2,
 }
 
 const ORNAMENTS: Record<string, OrnamentKind> = {
@@ -147,6 +168,7 @@ const ORNAMENTS: Record<string, OrnamentKind> = {
   mordent: 'mordent',
   'inverted-mordent': 'inverted-mordent',
   turn: 'turn',
+  'inverted-turn': 'inverted-turn',
   schleifer: 'schleifer',
 }
 
@@ -156,12 +178,31 @@ function readOrnament(note: Element, pitch: number, fifths: number): Ornament | 
   if (!notations) return undefined
   const group = findChild(notations, 'ornaments')
   if (!group) return undefined
+  const kind = [...group.children].map((child) => ORNAMENTS[child.localName]).find(Boolean)
+  if (!kind) return undefined
+  // A small accidental printed with the ornament overrides the key signature for its
+  // neighbour: above the sign for the upper note, below it for the lower one. With no
+  // placement it goes on the neighbour the ornament actually uses.
+  let upperAlter: number | undefined
+  let lowerAlter: number | undefined
   for (const child of group.children) {
-    const kind = ORNAMENTS[child.localName]
-    if (!kind) continue
-    return { kind, upper: stepFrom(pitch, fifths, 1), lower: stepFrom(pitch, fifths, -1) }
+    if (child.localName !== 'accidental-mark') continue
+    const alter = ACCIDENTAL_MARK[child.textContent?.trim() ?? '']
+    if (alter == null) continue
+    const placement = child.getAttribute('placement')
+    const below = placement ? placement === 'below' : kind === 'mordent' || kind === 'schleifer'
+    if (below) lowerAlter = alter
+    else upperAlter = alter
   }
-  return undefined
+  const element = findChild(note, 'pitch')
+  const step = element ? directText(element, 'step') : null
+  const octave = Number(element ? directText(element, 'octave') : Number.NaN)
+  const written = step && Number.isFinite(octave) ? { step, octave } : undefined
+  return {
+    kind,
+    upper: stepFrom(pitch, fifths, 1, written, upperAlter),
+    lower: stepFrom(pitch, fifths, -1, written, lowerAlter),
+  }
 }
 
 /** Number of slashes on a tremolo, which is also its speed. */

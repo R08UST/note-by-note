@@ -245,6 +245,30 @@ describe('WaitMode with grace notes', () => {
   })
 })
 
+describe('WaitMode with a trill played past its expanded strikes', () => {
+  const score = markNotes(
+    [
+      note({ id: 'a', pitch: 62, beat: 0, duration: 2, ornament: { kind: 'trill', upper: 64, lower: 60 } }),
+      note({ id: 'b', pitch: 60, beat: 2 }),
+      note({ id: 'c', pitch: 72, beat: 3, measure: 2, ornament: { kind: 'trill', upper: 74, lower: 71 } }),
+    ],
+    true,
+  )
+
+  it('never calls a longer trill wrong', () => {
+    const engine = new WaitMode(score, { resetOnError: true })
+    const results = Array.from({ length: 15 }, (_, index) => engine.push(on(index % 2 ? 64 : 62))).flat()
+    expect(results.every((item) => item.result === 'hit')).toBe(true)
+    expect(engine.cursorBeat()).toBe(2)
+  })
+
+  it('does not let a trill elsewhere in the piece hide a wrong key', () => {
+    const engine = new WaitMode(score)
+    engine.push(on(62))
+    expect(engine.push(on(74))[0]).toMatchObject({ result: 'wrong' })
+  })
+})
+
 describe('WaitMode with printed ornaments', () => {
   const base = { duration: 1, hand: 'R' as const, measure: 1 }
 

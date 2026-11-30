@@ -104,3 +104,13 @@ describe('troubleSpots', () => {
     expect(troubleSpots([])).toEqual([])
   })
 })
+
+describe('troubleSpots across loop practice', () => {
+  it('keeps a spot the loop did not cover and clears one the loop fixed', () => {
+    const whole = (weak: number[]) => ({ weakMeasures: weak, measures: { start: 1, end: 24 } })
+    const loop = (weak: number[]) => ({ weakMeasures: weak, measures: { start: 4, end: 6 } })
+    // Newest first: twelve clean loop passes on bars 4–6 after three full runs that tripped on 5 and 20.
+    const runs = [...Array.from({ length: 12 }, () => loop([])), whole([5, 20]), whole([5, 20]), whole([20])]
+    expect(troubleSpots(runs).map((spot) => [spot.measure, spot.flagged, spot.played])).toEqual([[20, 3, 3]])
+  })
+})

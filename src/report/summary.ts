@@ -92,7 +92,11 @@ export function summarize(
   // sheet without the ornament.
   const required = notes.filter((note) => !note.optional)
   const byId = new Map(notes.map((note) => [note.id, note]))
-  const hits = judgements.filter((item) => item.result === 'hit')
+  // A trill counts as the one written note it decorates, so its alternations neither
+  // lift the hit rate nor put grid offsets into the timing figures.
+  const hits = judgements.filter(
+    (item) => item.result === 'hit' && !(item.noteId && byId.get(item.noteId)?.optional && !byId.get(item.noteId)?.fromGrace),
+  )
   const wrongs = judgements.filter((item) => item.result === 'wrong')
   const misses = judgements.filter((item) => item.result === 'miss')
   const extras = judgements.filter((item) => item.result === 'extra')

@@ -10,7 +10,7 @@ export type Articulation =
   | 'portato'
   | 'soft-accent'
 
-export type OrnamentKind = 'trill' | 'mordent' | 'inverted-mordent' | 'turn' | 'schleifer'
+export type OrnamentKind = 'trill' | 'mordent' | 'inverted-mordent' | 'turn' | 'inverted-turn' | 'schleifer'
 
 /** A printed ornament, with the neighbours the key signature makes diatonic. */
 export interface Ornament {

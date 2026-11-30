@@ -114,6 +114,12 @@ interface OpenNote extends NoteWindow {
   hit: boolean
 }
 
+interface OrnamentSpan {
+  startMs: number
+  endMs: number
+  marks: OpenNote[]
+}
+
 /**
  * Pure rhythm judge. Feed note-on events in time order, and call `advanceTo`
  * with the score clock to close windows that have passed.
@@ -126,6 +132,35 @@ export class Judge {
   constructor(notes: ScoreNote[], options: JudgeOptions) {
     this.options = resolveJudgeOptions(options)
     this.open = computeWindows(notes, options).map((window) => ({ ...window, matched: false, hit: false }))
+    // Each ornament or tremolo covers the time from its written note's early edge to
+    // its last strike's late edge. A player's trill never sits on the grid it was
+    // expanded into, so any of its keys inside that stretch belongs to the ornament.
+    const byId = new Map(this.open.map((note) => [note.note.id, note]))
+    const spans = new Map<string, OrnamentSpan>()
+    for (const note of this.open) {
+      if (!note.note.optional || note.note.fromGrace) continue
+      const sourceId = note.note.id.split('~m')[0]
+      const source = byId.get(sourceId)
+      let span = spans.get(sourceId)
+      if (!span) {
+        const startMs = source ? source.expectedMs - source.earlyMs : note.expectedMs - note.earlyMs
+        span = { startMs, endMs: startMs, marks: [] }
+        spans.set(sourceId, span)
+      }
+      span.startMs = Math.min(span.startMs, note.expectedMs - note.earlyMs)
+      span.endMs = Math.max(span.endMs, note.expectedMs + note.lateMs)
+      span.marks.push(note)
+    }
+    this.ornaments = [...spans.values()]
+  }
+
+  private readonly ornaments: OrnamentSpan[]
+
+  /** The ornament strikes of this pitch whose ornament is sounding at `timeMs`. */
+  private ornamentKeys(pitch: number, timeMs: number): OpenNote[] {
+    return this.ornaments
+      .filter((span) => timeMs >= span.startMs && timeMs <= span.endMs)
+      .flatMap((span) => span.marks.filter((mark) => mark.note.pitch === pitch))
   }
 
   get judgements(): readonly Judgement[] {
@@ -174,6 +209,16 @@ export class Judge {
         result: 'hit',
         offsetMs: timeMs - hit.expectedMs,
       })
+    } else if (this.ornamentKeys(event.pitch, timeMs).length > 0) {
+      // A trill key off the expanded grid, or one more alternation than it was
+      // expanded into. It is credited once per strike and never a wrong. Its offset
+      // from a made-up grid says nothing about timing, so it carries none.
+      const mark = this.ornamentKeys(event.pitch, timeMs).find((note) => !note.hit)
+      if (mark) {
+        mark.matched = true
+        mark.hit = true
+        produced.push({ noteId: mark.note.id, pitch: event.pitch, result: 'hit' })
+      }
     } else if (waiting.length > 0) {
       const wrong = waiting[0]
       wrong.matched = true

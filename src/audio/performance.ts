@@ -251,6 +251,11 @@ function ornamentExtras(ornament: Ornament, pitch: number, duration: number): Ex
     return [flick(lower, -2 * step), flick(pitch, -step)]
   }
 
+  if (kind === 'inverted-turn') {
+    // lower – main – upper – main, the turn upside down.
+    return [flick(lower, -3 * step), flick(pitch, -2 * step), flick(upper, -step)]
+  }
+
   // turn: upper – main – lower – main, again ending on the written note.
   return [
     flick(upper, -3 * step),
