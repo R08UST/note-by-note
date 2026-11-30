@@ -20,6 +20,7 @@ describe('library engraving', () => {
   it('draws every judged note', () => {
     const scores = filesUnder(path.join(root, 'public/pieces')).filter((file) => !file.endsWith('container.xml'))
     expect(scores.length).toBeGreaterThan(1000)
+    // About 1500 scores take a little over 15 minutes, so the budget is 30.
     // The audit imports TypeScript and OSMD, so it is bundled once and then run by node
     // directly. `npx` cannot be spawned on Windows (it is a .cmd shim), and one process per
     // batch keeps the heap bounded: OSMD keeps a DOM tree per score.
@@ -54,5 +55,5 @@ describe('library engraving', () => {
       missed.push(...data.pieces)
     }
     expect(missed, missed.map((piece) => `${piece.file} ${piece.matched}/${piece.total} ${piece.reasons ?? piece.error ?? ''}`).join('\n')).toEqual([])
-  }, 900_000)
+  }, 1_800_000)
 })
