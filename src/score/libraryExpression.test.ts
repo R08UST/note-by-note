@@ -99,6 +99,11 @@ describe('library expression', () => {
           problems.push(`${name}: wedge ends before it starts`)
         }
       }
+      for (let index = 0; index < parsed.tempos.length; index += 1) {
+        const tempo = parsed.tempos[index]
+        if (!(tempo.bpm > 5 && tempo.bpm < 1000)) problems.push(`${name}: tempo ${tempo.bpm}`)
+        if (index > 0 && tempo.beat < parsed.tempos[index - 1].beat) problems.push(`${name}: tempo out of order`)
+      }
       for (const pedal of parsed.pedals) {
         if (pedal.upBeat != null && pedal.upBeat < pedal.downBeat) {
           problems.push(`${name}: pedal lifts before it presses`)

@@ -1,5 +1,6 @@
 import type { Articulation, Hand, Ornament, OrnamentKind, ScoreNote } from '../judge/types'
 import { pitchToMidi } from './pitch'
+import { readWords, wordTempos, wordWedges, type WordMark } from './expressionWords'
 
 export interface TimeSignature {
   beats: number
@@ -34,7 +35,7 @@ export interface Wedge {
 export interface PedalSpan {
   downBeat: number
   upBeat: number | null
-  /** Staff the pedal mark is printed under. Absent means it applies to every staff. */
+  /** Staff the pedal mark is printed under. Playback holds every staff either way. */
   staff?: number
 }
 
@@ -42,6 +43,8 @@ export interface PedalSpan {
 export interface TempoMark {
   beat: number
   bpm: number
+  /** Read from a word such as "rit." or "a tempo", not from a printed tempo. */
+  implied?: boolean
 }
 
 export interface ParsedScore {
@@ -398,15 +401,39 @@ function readDirection(
   direction: Element,
   beat: number,
   divisions: number,
-  sink: { dynamics: DynamicMark[]; wedges: Wedge[]; pedals: PedalSpan[]; tempos: TempoMark[] },
+  sink: { dynamics: DynamicMark[]; wedges: Wedge[]; pedals: PedalSpan[]; tempos: TempoMark[]; words: WordMark[] },
   openWedges: Map<string, Wedge>,
   openPedals: Map<string, PedalSpan>,
+  openDashes: Map<string, WordMark>,
 ): void {
   const offsetText = directText(direction, 'offset')
   const offset = offsetText ? (Number(offsetText) || 0) / divisions : 0
   const at = beat + offset
   const staffText = directText(direction, 'staff')
   const staff = staffText ? Number(staffText) : undefined
+
+  // Words such as "rit." or "cresc.", with the dashed line that shows how far they reach.
+  const text = [...direction.getElementsByTagName('words')].map((words) => words.textContent ?? '').join(' ')
+  const meaning = text.trim() ? readWords(text) : null
+  let word: WordMark | undefined
+  if (meaning) {
+    const tempoPrinted =
+      direction.getElementsByTagName('metronome').length > 0 ||
+      [...direction.getElementsByTagName('sound')].some((sound) => sound.hasAttribute('tempo'))
+    word = { beat: at, meaning, end: null, tempoPrinted }
+    if (staff != null) word.staff = staff
+    sink.words.push(word)
+  }
+  for (const dashes of direction.getElementsByTagName('dashes')) {
+    const key = dashes.getAttribute('number') ?? '1'
+    const type = dashes.getAttribute('type')
+    if (type === 'start' && word) openDashes.set(key, word)
+    if (type === 'stop') {
+      const open = openDashes.get(key)
+      if (open && at > open.beat) open.end = at
+      openDashes.delete(key)
+    }
+  }
 
   for (const sound of direction.getElementsByTagName('sound')) {
     const tempo = Number(sound.getAttribute('tempo'))
@@ -581,6 +608,7 @@ export function parseMusicXml(xml: string): ParsedScore {
   const wedges: Wedge[] = []
   const pedals: PedalSpan[] = []
   const tempos: TempoMark[] = []
+  const words: WordMark[] = []
   let nextId = 1
   let timeSignature: TimeSignature = { beats: 4, beatType: 4 }
   const timeSignatures: TimeSignatureChange[] = []
@@ -620,6 +648,7 @@ export function parseMusicXml(xml: string): ParsedScore {
     const openSlurs = new Map<string, number>()
     const openWedges = new Map<string, Wedge>()
     const openPedals = new Map<string, PedalSpan>()
+    const openDashes = new Map<string, WordMark>()
     openByPart.push({ wedges: openWedges, pedals: openPedals })
     /** Grace pitches waiting for the next real note, keyed by staff and voice. */
     const pendingGraces = new Map<string, { pitches: number[]; steps: number[] }>()
@@ -644,7 +673,7 @@ export function parseMusicXml(xml: string): ParsedScore {
       // "X1" is an alternate ending. OSMD numbers that bar by its position, not by a printed number.
       const measureNumber = Number.isFinite(parsedNumber) ? parsedNumber : measureIndex + endingOffset
       const measureStart = sharedStarts[measureIndex] ?? 0
-      const sink = { dynamics, wedges, pedals, tempos }
+      const sink = { dynamics, wedges, pedals, tempos, words }
 
       for (const element of measure.children) {
         if (element.localName === 'attributes') {
@@ -688,7 +717,7 @@ export function parseMusicXml(xml: string): ParsedScore {
         }
 
         if (element.localName === 'direction') {
-          readDirection(element, measureStart + local, divisions, sink, openWedges, openPedals)
+          readDirection(element, measureStart + local, divisions, sink, openWedges, openPedals, openDashes)
           continue
         }
 
@@ -857,11 +886,12 @@ export function parseMusicXml(xml: string): ParsedScore {
   }
 
   dynamics.sort((a, b) => a.beat - b.beat)
+  wedges.push(...wordWedges(words, dynamics, wedges, totalBeats))
   wedges.sort((a, b) => a.startBeat - b.startBeat)
   pedals.sort((a, b) => a.downBeat - b.downBeat)
-  tempos.sort((a, b) => a.beat - b.beat)
+  const allTempos = wordTempos(words, tempos, totalBeats)
 
-  return { title, notes, timeSignature, timeSignatures, totalBeats, dynamics, wedges, pedals, tempos }
+  return { title, notes, timeSignature, timeSignatures, totalBeats, dynamics, wedges, pedals, tempos: allTempos }
 }
 
 /**
