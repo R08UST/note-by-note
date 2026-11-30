@@ -7,7 +7,7 @@ import { mapNotesToHeads, UNDRAWN_MEASURE } from '../score/mapNotes'
 import { markNotes } from '../modes/marks'
 import { collectHeads } from '../score/osmdHeads'
 import { normalizeForOsmd } from '../score/mxl'
-import { scrollCursorIntoView, scrollStripToCursor } from './scoreScroll'
+import { pinLineToTop, scrollCursorIntoView, systemBoxes, twoLineHeight } from './scoreScroll'
 
 export interface ScoreHandle {
   prepare(hands: HandSelection, beat: number): void
@@ -40,8 +40,13 @@ interface ScoreViewProps {
   layoutKey?: string | number
   /** Draw the piece title above the first line. */
   title?: boolean
-  /** Draw the piece as one long line at `zoom` that slides sideways with the cursor. */
-  strip?: boolean
+  /**
+   * Tight line spacing, with the line being played pinned to the top of the frame, for a
+   * window that shows only a couple of lines.
+   */
+  compact?: boolean
+  /** After each render: the height of a window showing the line being played and the next. */
+  onLinesHeight?: (height: number) => void
 }
 
 interface Entry {
@@ -87,7 +92,7 @@ function scrollFrame(cursor: HTMLElement) {
   scrollCursorIntoView(cursor)
 }
 
-export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, onNote, zoom = 1, layoutKey = 0, title = true, strip = false }: ScoreViewProps) {
+export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, onNote, zoom = 1, layoutKey = 0, title = true, compact = false, onLinesHeight }: ScoreViewProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const osmdRef = useRef<OpenSheetMusicDisplay | null>(null)
   const stepsRef = useRef<(number | null)[]>([])
@@ -109,8 +114,10 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
   const spanRef = useRef(span)
   const beatRef = useRef<number | null>(null)
   const zoomRef = useRef(zoom)
-  const stripRef = useRef(strip)
-  stripRef.current = strip
+  const compactRef = useRef(compact)
+  const onLinesHeightRef = useRef(onLinesHeight)
+  compactRef.current = compact
+  onLinesHeightRef.current = onLinesHeight
   const fitRef = useRef(1)
   const naturalRef = useRef(0)
   const readyRef = useRef(false)
@@ -183,7 +190,7 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
       if (grace) placeCursorOnGrace(image, grace)
     }
     const element = cursor.cursorElement
-    if (element) requestAnimationFrame(() => (stripRef.current ? scrollStripToCursor(element) : scrollFrame(element)))
+    if (element) requestAnimationFrame(() => (compactRef.current ? pinLineToTop(element) : scrollFrame(element)))
   }
   const seekRef = useRef(seek)
   seekRef.current = seek
@@ -219,7 +226,6 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
       autoResize: false,
       backend: 'svg',
       drawTitle: title,
-      renderSingleHorizontalStaffline: strip,
       drawSubtitle: false,
       drawComposer: false,
       drawPartNames: false,
@@ -246,22 +252,23 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
       }
       try {
         await osmd.load(normalizeForOsmd(xml))
-        if (strip) {
-          // A strip has no page around it. Drop the top margin, and keep just enough below for pedal marks.
-          osmd.EngravingRules.PageTopMargin = 0
-          osmd.EngravingRules.PageTopMarginNarrow = 0
-          osmd.EngravingRules.PageBottomMargin = 1.5
+        if (compact) {
+          // A short window has no page around it, so drop the page margins and pull the
+          // lines closer. OSMD still keeps the marks of neighbouring lines from touching.
+          const rules = osmd.EngravingRules
+          rules.PageTopMargin = 0
+          rules.PageTopMarginNarrow = 0
+          rules.PageBottomMargin = 1.5
+          rules.MinimumDistanceBetweenSystems = 2
+          rules.MinSkyBottomDistBetweenSystems = 2
+          rules.BetweenStaffDistance = 3.5
         }
         if (cancelled) return
-        osmd.Zoom = strip ? zoomRef.current : 1
+        osmd.Zoom = 1
         osmd.render()
         const drawn = host.querySelector('svg')
         const natural = drawn ? Number.parseFloat(drawn.getAttribute('width') || '') || drawn.getBoundingClientRect().width : 0
-        if (strip) {
-          // One long line is never fitted to the width. It scrolls instead.
-          fitRef.current = 1
-          naturalRef.current = 0
-        } else if (natural > 8) {
+        if (natural > 8) {
           naturalRef.current = natural
           fitRef.current = Math.max(0.35, (host.clientWidth - 12) / natural)
           osmd.Zoom = fitRef.current * zoomRef.current
@@ -380,6 +387,7 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
               total: drawnNotes.length,
               undrawnIds: mapped.unmatched.filter((item) => item.reason === UNDRAWN_MEASURE).map((item) => item.id),
             })
+            onLinesHeightRef.current?.(twoLineHeight(systemBoxes(host)))
           }
         }
         wireRef.current = () => {
@@ -428,7 +436,7 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
       }
       host.replaceChildren()
     }
-  }, [xml, title, strip])
+  }, [xml, title, compact])
 
   useEffect(() => {
     markSpan()

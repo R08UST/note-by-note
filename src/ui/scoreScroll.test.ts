@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { scrollCursorIntoView, stickyTopInset, stripScrollTarget, systemBox } from './scoreScroll'
+import { scrollCursorIntoView, stickyTopInset, systemBox, twoLineHeight } from './scoreScroll'
 
 function rect(top: number, height: number) {
   return {
@@ -162,21 +162,24 @@ describe('score scroll', () => {
   })
 })
 
-describe('stripScrollTarget', () => {
-  it('keeps the strip still while the cursor crosses it', () => {
-    expect(stripScrollTarget(500, 0, 1000, 300)).toBeNull()
+describe('twoLineHeight', () => {
+  const line = (top: number, bottom: number) => ({ top, bottom, height: bottom - top })
+
+  it('fits a typical pair of neighbouring lines', () => {
+    // Pairs span 200, 210 and 380 px; the median is 210.
+    expect(twoLineHeight([line(0, 100), line(110, 200), line(220, 320), line(500, 600)])).toBe(210)
   })
 
-  it('turns the page near the right edge, leaving the cursor near the left', () => {
-    // A 1000 px strip with the cursor 750 px in: it lands 120 px in.
-    expect(stripScrollTarget(750, 0, 1000, 100)).toBe(730)
+  it('never cuts the line being played', () => {
+    // One very tall line is taller than the typical pair.
+    expect(twoLineHeight([line(0, 50), line(60, 110), line(120, 470)])).toBe(350)
   })
 
-  it('turns back when the cursor is off the left edge', () => {
-    expect(stripScrollTarget(-50, 0, 1000, 2000)).toBe(1830)
+  it('fits a single line on its own', () => {
+    expect(twoLineHeight([line(10, 90)])).toBe(80)
   })
 
-  it('never scrolls before the start', () => {
-    expect(stripScrollTarget(-50, 0, 1000, 100)).toBe(0)
+  it('is zero before anything is drawn', () => {
+    expect(twoLineHeight([])).toBe(0)
   })
 })

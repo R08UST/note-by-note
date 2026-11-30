@@ -113,6 +113,8 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
   const sheetRef = useRef<ScoreHandle>(null)
   const songStop = useRef<(() => void) | null>(null)
   const [sheetError, setSheetError] = useState(false)
+  /** Measured by the sheet: the height that shows the line being played and the next one. */
+  const [sheetHeight, setSheetHeight] = useState(0)
 
   const update = (patch: Partial<GamePrefs>) => {
     setPrefs((prev) => {
@@ -188,6 +190,19 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
     },
   })
   const running = drill.status === 'countin' || drill.status === 'playing'
+
+  // Esc stops a run, as the settings and their buttons are hidden while one goes.
+  const stop = drill.stop
+  useEffect(() => {
+    if (!active || !running) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      stop()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [active, running, stop])
 
   // A stopped or finished run silences its song.
   useEffect(() => {
@@ -320,7 +335,7 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
   const handZh = HANDS.find((item) => item.id === prefs.hands)?.zh ?? ''
 
   return (
-    <section className={`game skin-${prefs.noteStyle}`} aria-label="游戏">
+    <section className={`game skin-${prefs.noteStyle}${running ? " is-running" : ""}`} aria-label="游戏">
       <div className="game-bar">
         <button type="button" className="game-song" disabled={running} onClick={() => setPicking(true)}>
           <span>{piece?.title ?? '选一首歌'}</span>
@@ -390,24 +405,20 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
           <input type="checkbox" checked={prefs.sheet} onChange={(event) => update({ sheet: event.target.checked })} />
           谱子
         </label>
-        {running && (
-          <button type="button" className="button ghost" onClick={drill.stop}>
-            停止
-          </button>
-        )}
       </div>
 
       {piece && pieceNotes && prefs.sheet && !sheetError && (
-        // The whole piece is one long line that turns a page as the cursor nears the right edge.
-        <div className="game-sheet">
+        // Two lines of the score: the line being played on top and the next one below it.
+        <div className="game-sheet" style={sheetHeight > 0 ? { height: sheetHeight + 8 } : undefined}>
           <Suspense fallback={null}>
             <ScoreView
               xml={piece.xml}
               notes={pieceNotes}
               ref={sheetRef}
               title={false}
-              strip
-              zoom={0.8}
+              compact
+              onLinesHeight={setSheetHeight}
+              zoom={0.72}
               onReady={() => sheetRef.current?.prepare(prefs.hands, 0)}
               onError={() => setSheetError(true)}
             />
@@ -427,14 +438,20 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
         />
         {running && (
           <div className="game-hud" aria-live="off">
-            <div className="game-score">{result.score.toLocaleString()}</div>
+            <div>
+              <div className="game-score">{result.score.toLocaleString()}</div>
+              <div className="game-acc">{(result.accuracy * 100).toFixed(1)}%</div>
+            </div>
             {result.combo >= 3 && (
               <div className="game-combo" key={result.combo}>
                 {result.combo}
                 <small>COMBO</small>
               </div>
             )}
-            <div className="game-acc">{(result.accuracy * 100).toFixed(1)}%</div>
+            {/* The tabs and settings hide during a run, so the way out lives on the stage. */}
+            <button type="button" className="game-exit" onClick={drill.stop}>
+              停止 · Esc
+            </button>
           </div>
         )}
         {drill.countBeat != null && (

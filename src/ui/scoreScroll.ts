@@ -38,18 +38,12 @@ function scrollParent(element: HTMLElement | null): HTMLElement | null {
 }
 
 /**
- * The whole system the cursor stands in: every staff of that line, plus the marks printed
- * above and below it (fingering, dynamics, slurs, ledger lines). OSMD's cursor element
- * only spans the staves themselves, so following it alone cuts those marks off.
- *
- * Systems are drawn as groups named `osmd-staffline<system>-<staff>`; grouping them by the
- * system index recovers the full line without relying on OSMD internals.
+ * Every drawn system, top to bottom, as on-screen boxes. Systems are drawn as groups
+ * named `osmd-staffline<system>-<staff>`; grouping them by the system index recovers
+ * each full line, with the marks printed above and below its staves, without relying
+ * on OSMD internals.
  */
-export function systemBox(cursor: HTMLElement): Box | null {
-  const box = cursor.getBoundingClientRect()
-  const root = cursor.closest('.score-host') ?? cursor.ownerDocument.body
-  let top = Number.POSITIVE_INFINITY
-  let bottom = Number.NEGATIVE_INFINITY
+export function systemBoxes(root: ParentNode): Box[] {
   const bySystem = new Map<string, { top: number; bottom: number }>()
   for (const group of Array.from(root.querySelectorAll<SVGGElement>('[id^="osmd-staffline"]'))) {
     const match = /^osmd-staffline(\d+)-/.exec(group.id)
@@ -61,19 +55,58 @@ export function systemBox(cursor: HTMLElement): Box | null {
     current.bottom = Math.max(current.bottom, rect.bottom)
     bySystem.set(match[1], current)
   }
+  return [...bySystem.values()].map((line) => ({ ...line, height: line.bottom - line.top })).sort((a, b) => a.top - b.top)
+}
+
+/**
+ * The whole system the cursor stands in: every staff of that line, plus the marks printed
+ * above and below it (fingering, dynamics, slurs, ledger lines). OSMD's cursor element
+ * only spans the staves themselves, so following it alone cuts those marks off.
+ */
+export function systemBox(cursor: HTMLElement): Box | null {
+  const box = cursor.getBoundingClientRect()
+  const root = cursor.closest('.score-host') ?? cursor.ownerDocument.body
   // The line being followed is the one that overlaps the cursor the most.
+  let best: Box | null = null
   let overlapBest = 0
-  for (const line of bySystem.values()) {
+  for (const line of systemBoxes(root)) {
     const overlap = Math.min(line.bottom, box.bottom) - Math.max(line.top, box.top)
     if (overlap > overlapBest) {
       overlapBest = overlap
-      top = line.top
-      bottom = line.bottom
+      best = line
     }
   }
-  if (top === Number.POSITIVE_INFINITY) return null
-  return { top, bottom, height: bottom - top }
+  return best
 }
+
+/**
+ * The height of a window that shows the line being played and the next one. It fits a
+ * typical pair of neighbouring lines (the median), and never less than the tallest line,
+ * since the line being played is pinned to the top and must always show whole. On an
+ * unusually tall pair, the bottom of the next line may be cut until it is reached.
+ */
+export function twoLineHeight(lines: readonly Box[]): number {
+  if (lines.length === 0) return 0
+  const tallestLine = Math.max(...lines.map((line) => line.height))
+  const pairs = lines.slice(1).map((line, index) => line.bottom - (lines[index]?.top ?? line.top)).sort((x, y) => x - y)
+  const median = pairs.length > 0 ? (pairs[Math.floor((pairs.length - 1) / 2)] ?? 0) : 0
+  return Math.max(tallestLine, median)
+}
+
+/**
+ * Put the line being played at the top of the frame, so the line below it is always the
+ * next one. Used where the frame only shows a couple of lines.
+ */
+export function pinLineToTop(cursor: HTMLElement): void {
+  const frame = scrollParent(cursor)
+  const line = systemBox(cursor)
+  if (!frame || !line) return
+  const shift = line.top - frame.getBoundingClientRect().top - PIN_GAP
+  if (Math.abs(shift) > 2) frame.scrollTo({ top: Math.max(0, frame.scrollTop + shift), behavior: 'smooth' })
+}
+
+/** Room left above a pinned line. */
+const PIN_GAP = 4
 
 /**
  * Scroll the sheet so the line being played sits fully inside the frame. A line change jumps
@@ -94,29 +127,4 @@ export function scrollCursorIntoView(cursor: HTMLElement): void {
   // the ones a player reads first, and centring would cut them off.
   const gap = line.height + GAP > free ? 0 : GAP
   frame.scrollTop = Math.max(0, frame.scrollTop + line.top - top - gap)
-}
-
-/** Where a page turn leaves the cursor, as a share of the strip's width from the left. */
-export const STRIP_LEAD = 0.12
-/** How far across the strip the cursor may travel before the page turns. */
-export const STRIP_TURN = 0.7
-
-/**
- * The scroll position for a sideways strip, or null to leave it still. The line stays
- * put while the cursor crosses it, which keeps the notes readable, and turns a page
- * once the cursor nears the right edge or has gone off the left one. Positions are on
- * screen, as from getBoundingClientRect.
- */
-export function stripScrollTarget(cursorLeft: number, frameLeft: number, frameWidth: number, scrollLeft: number): number | null {
-  const at = cursorLeft - frameLeft
-  if (at >= 0 && at <= frameWidth * STRIP_TURN) return null
-  return Math.max(0, scrollLeft + at - frameWidth * STRIP_LEAD)
-}
-
-/** Turn a page of a one-line strip when the cursor nears its edge, so the bars ahead stay in view. */
-export function scrollStripToCursor(cursor: HTMLElement): void {
-  const frame = cursor.closest('.score-host')?.parentElement
-  if (!frame) return
-  const target = stripScrollTarget(cursor.getBoundingClientRect().left, frame.getBoundingClientRect().left, frame.clientWidth, frame.scrollLeft)
-  if (target != null) frame.scrollTo({ left: target, behavior: 'smooth' })
 }
