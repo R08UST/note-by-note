@@ -96,6 +96,7 @@ export function ListenBar({ notes, pieceId = '', startBeat, rangeStart, rangeEnd
       loop: span.loop,
       countInBeats: 0,
       tempos: followScoreTempo ? expression?.tempos : undefined,
+      pedals: expression?.pedals,
       onBeat,
       onSounding: (active) => {
         const next: Record<number, 'L' | 'R'> = {}

@@ -6,10 +6,12 @@
  */
 
 export interface LayerSpec {
-  /** Directory the layer's samples live in, under `samples/piano/`. */
+  /** Directory the layer's samples live in, under the set's directory. */
   id: string
   /** MIDI velocity this recording sits at. */
   velocity: number
+  /** Salamander's own layer number (1–16) it is built from, for `scripts/build-piano-layers.mjs`. */
+  source?: number
 }
 
 /**
@@ -36,10 +38,41 @@ export function sampleFile(note: string): string {
  * recording, everything above `hard` the hard one, and the middle blends.
  */
 export const PIANO_LAYERS: readonly LayerSpec[] = [
-  { id: 'soft', velocity: 34 },
-  { id: 'mid', velocity: 76 },
-  { id: 'hard', velocity: 118 },
+  { id: 'soft', velocity: 34, source: 4 },
+  { id: 'mid', velocity: 76, source: 10 },
+  { id: 'hard', velocity: 118, source: 15 },
 ]
+
+export type PianoSetId = 'light' | 'full'
+
+/** One set of recordings the player can pick: where it lives and which strikes it holds. */
+export interface PianoSet {
+  id: PianoSetId
+  /** Directory under `samples/`. */
+  dir: string
+  layers: readonly LayerSpec[]
+}
+
+/**
+ * The light set loads fast. The full set has twice the strikes, so a crescendo moves through
+ * more real timbres, and longer tails for pedalled music; it costs more download and memory.
+ * Each full layer sits at the middle of the velocity range Salamander's own instrument gives it.
+ */
+export const PIANO_SETS: Record<PianoSetId, PianoSet> = {
+  light: { id: 'light', dir: 'piano', layers: PIANO_LAYERS },
+  full: {
+    id: 'full',
+    dir: 'piano-full',
+    layers: [
+      { id: 'v2', velocity: 30, source: 2 },
+      { id: 'v5', velocity: 45, source: 5 },
+      { id: 'v8', velocity: 60, source: 8 },
+      { id: 'v10', velocity: 76, source: 10 },
+      { id: 'v12', velocity: 92, source: 12 },
+      { id: 'v15', velocity: 116, source: 15 },
+    ],
+  },
+}
 
 /** One recording to trigger, and how loud to trigger it. */
 export interface LayerGain {

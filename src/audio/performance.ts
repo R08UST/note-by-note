@@ -294,17 +294,14 @@ export function extrasFor(note: ScoreNote): ExtraAttack[] | undefined {
   return attacks.sort((a, b) => a.offset - b.offset)
 }
 
-/** The pedal span holding the key at `beat`, if any. */
-function pedalHolding(
-  pedals: readonly PedalSpan[],
-  beat: number,
-  release: number,
-  staff: number | undefined,
-): PedalSpan | undefined {
+/**
+ * The pedal span holding the key at `beat`, if any. The damper pedal lifts every
+ * damper at once, so a pedal printed under either staff holds both hands.
+ */
+function pedalHolding(pedals: readonly PedalSpan[], beat: number, release: number): PedalSpan | undefined {
   let best: PedalSpan | undefined
   for (const span of pedals) {
     if (span.downBeat > beat + 1e-3) break
-    if (!staffMatches(span.staff, staff)) continue
     const up = span.upBeat
     if (up != null && up <= beat + 1e-3) continue
     if (up != null && up >= release - 1e-3) best = span
@@ -380,7 +377,7 @@ export function compilePerformance(
     // The sustain pedal keeps the string ringing after the key comes up. Staccato
     // and marcato stay short so the articulation is still heard.
     if (!articulation || !LIFTED.has(articulation)) {
-      const span = pedalHolding(pedals, note.beat, note.beat + gate, staff)
+      const span = pedalHolding(pedals, note.beat, note.beat + gate)
       if (span) {
         const up = span.upBeat
         if (up != null) gate = Math.max(gate, up - note.beat)
@@ -434,6 +431,30 @@ export function compilePerformance(
     if (extras) performed.extras = extras
     return performed
   })
+}
+
+/** A press re-caught on the beat the last one lifted goes down this many beats later, so the dampers touch the strings in between. */
+const PEDAL_CATCH = 0.125
+
+/**
+ * When the sustain pedal goes down and comes up while the span from `start` to `end`
+ * plays, in score beats. A press already down at `start` goes down at `start`, and
+ * anything still down at `end` comes up there. Lifts come before presses on a shared beat.
+ */
+export function pedalEvents(
+  pedals: readonly PedalSpan[],
+  start: number,
+  end: number,
+): { beat: number; down: boolean }[] {
+  const events: { beat: number; down: boolean }[] = []
+  for (const span of pedals) {
+    const up = Math.min(span.upBeat ?? end, end)
+    const changed = pedals.some((other) => other !== span && other.upBeat != null && Math.abs(other.upBeat - span.downBeat) < 1e-3)
+    const down = Math.max(span.downBeat + (changed ? PEDAL_CATCH : 0), start)
+    if (up <= down + 1e-3) continue
+    events.push({ beat: down, down: true }, { beat: up, down: false })
+  }
+  return events.sort((a, b) => a.beat - b.beat || Number(a.down) - Number(b.down))
 }
 
 /** A tempo curve flattened to "from this beat on, play at this tempo". */

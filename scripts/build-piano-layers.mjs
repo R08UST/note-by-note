@@ -3,37 +3,39 @@
  * Build the velocity-layered piano samples from the Salamander Grand Piano V3 Ogg
  * Vorbis archive.
  *
- * The app ships three dynamic layers so soft playing sounds soft — duller, rounder,
- * less hammer — instead of merely quieter. Within one pitch the three layers are
+ * The app ships several dynamic layers so soft playing sounds soft — duller, rounder,
+ * less hammer — instead of merely quieter. The light set has three, the full set six
+ * with longer tails (`PIANO_SETS` in `src/audio/layers.ts`). Within one pitch the layers are
  * brought to the same RMS, so at runtime the velocity curve alone decides loudness and
  * the layer decides timbre. The pitch-to-pitch balance of the middle layer is left
  * alone, so the keyboard keeps the piano's natural roll-off from bass to treble.
  *
- * Usage: node scripts/build-piano-layers.mjs <extracted-ogg-dir> [--out public/samples/piano]
+ * Usage: node scripts/build-piano-layers.mjs <extracted-ogg-dir> [--set light|full] [--out dir]
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { SAMPLE_NOTES, sampleFile } from '../src/audio/layers.ts'
+import { PIANO_SETS, SAMPLE_NOTES, sampleFile } from '../src/audio/layers.ts'
 
 /** Pitches the runtime interpolates from, read from the module that defines them. */
 const NOTES = SAMPLE_NOTES
 
-/** The three strikes that become layers, on Salamander's 1-16 scale. */
-const LAYERS = [
-  { id: 'soft', source: 4 },
-  { id: 'mid', source: 10 },
-  { id: 'hard', source: 15 },
-]
-/** The layer whose natural level is the reference the others are matched to. */
-const REFERENCE_LAYER = 'mid'
+const setIndex = process.argv.indexOf('--set')
+const SET = PIANO_SETS[setIndex >= 0 ? process.argv[setIndex + 1] : 'light']
+if (!SET) throw new Error('--set must be light or full')
+/** The strikes that become layers, each with its Salamander layer (1-16). */
+const LAYERS = SET.layers
+/** Salamander's layer 10, a plain mezzo-forte, is the level the others are matched to. */
+const REFERENCE_SOURCE = 10
 
 /** Never lift a soft strike by more than this, or its noise floor rises with it. */
 const MAX_BOOST_DB = 12
 /** Never let a sample peak above this, so a full chord keeps headroom. */
 const PEAK_CEILING_DB = -1
-/** Bitrate per sample. 80k Vorbis is transparent enough for a piano at this length. */
-const BITRATE = '80k'
+/** Bitrate per sample. 80k Vorbis is transparent enough for a piano; the full set spends a little more. */
+const BITRATE = SET.id === 'full' ? '96k' : '80k'
+/** Extra seconds of tail the full set keeps, so pedalled bass and middle notes ring on. */
+const EXTRA_TAIL = SET.id === 'full' ? { low: 2, high: 1 } : { low: 0, high: 0 }
 
 /**
  * How long each sample is kept. Bass strings ring longest, but past a few seconds the
@@ -42,10 +44,10 @@ const BITRATE = '80k'
  */
 function keepSeconds(note) {
   const octave = Number(note.replace(/[A-G]#?/, ''))
-  if (octave <= 1) return 7
-  if (octave <= 2) return 6
-  if (octave <= 4) return 5
-  return 3.5
+  if (octave <= 1) return 7 + EXTRA_TAIL.low
+  if (octave <= 2) return 6 + EXTRA_TAIL.low
+  if (octave <= 4) return 5 + EXTRA_TAIL.low
+  return 3.5 + EXTRA_TAIL.high
 }
 
 /**
@@ -81,19 +83,18 @@ function main() {
   const source = process.argv[2]
   if (!source) throw new Error('usage: build-piano-layers.mjs <extracted-ogg-dir> [--out dir]')
   const outIndex = process.argv.indexOf('--out')
-  const out = outIndex >= 0 ? process.argv[outIndex + 1] : 'public/samples/piano'
+  const out = outIndex >= 0 ? process.argv[outIndex + 1] : `public/samples/${SET.dir}`
 
   for (const layer of LAYERS) mkdirSync(join(out, layer.id), { recursive: true })
 
   let bytes = 0
   let seconds = 0
   const skipped = []
-  const referenceSource = LAYERS.find((layer) => layer.id === REFERENCE_LAYER).source
   for (const note of NOTES) {
     const keep = keepSeconds(note)
     const window = Math.min(2, keep)
     // The middle layer keeps its natural level; it is what the ear expects of this key.
-    const reference = measure(join(source, `${note}v${referenceSource}.ogg`), window)
+    const reference = measure(join(source, `${note}v${REFERENCE_SOURCE}.ogg`), window)
     for (const layer of LAYERS) {
       const input = join(source, `${note}v${layer.source}.ogg`)
       const { mean, peak } = measure(input, window)

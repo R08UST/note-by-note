@@ -1,17 +1,26 @@
 import { audioPrefs, gainDb, subscribeAudioPrefs } from './prefs'
-import { buildWarp, tempoPlanFor, velocityGain, DEFAULT_MIDI_VELOCITY } from './performance'
+import { buildWarp, pedalEvents, tempoPlanFor, velocityGain, DEFAULT_MIDI_VELOCITY } from './performance'
 import type { ExtraAttack } from './performance'
-import { PIANO_LAYERS, SAMPLE_NOTES, layerMix, layerVelocity, sampleFile } from './layers'
-import type { TempoMark } from '../score/parseMusicXml'
+import { PIANO_SETS, SAMPLE_NOTES, layerMix, layerVelocity, sampleFile } from './layers'
+import type { LayerSpec, PianoSet, PianoSetId } from './layers'
+import type { PedalSpan, TempoMark } from '../score/parseMusicXml'
 
 type ToneModule = typeof import('tone')
 type Sampler = import('tone').Sampler
 
 let tone: ToneModule | null = null
 let piano: LayeredPiano | null = null
+/** The set `piano` was built from. */
+let pianoSet: PianoSetId | null = null
+/** The pedal resonance every set plays into. */
+let resonance: ConvolverNode | null = null
 let pianoGain: import('tone').Gain | null = null
 let loading: Promise<void> | null = null
 let pedalDown = false
+/** The score's own pedal, as playback schedules it. */
+let scorePedal = false
+/** Opens the sympathetic resonance while a pedal is down. */
+let resonanceGain: import('tone').Gain | null = null
 const fingers = new Set<number>()
 const caught = new Set<number>()
 let demoStop: (() => void) | null = null
@@ -24,20 +33,25 @@ async function toneModule(): Promise<ToneModule> {
 }
 
 /**
+ * Level of the pedal resonance. `scripts/build-resonance.mjs` prints the gain that puts the
+ * register that blooms most 12 dB under the dry note; turn it up or down here to taste.
+ */
+const RESONANCE_IR_DB = -62.2
+/** How fast the strings start to sing along once the dampers lift, and how fast the dampers stop them, in seconds. */
+const RESONANCE_OPEN = 0.03
+const RESONANCE_DAMP = 0.07
+
+/**
  * One sampler per dynamic layer, played together with weights so a strike between two
  * recorded layers gets both the loudness and the timbre of an in-between strike.
  */
 class LayeredPiano {
   readonly samplers: Sampler[]
-  private readonly output: import('tone').Gain
+  readonly layers: readonly LayerSpec[]
 
-  constructor(samplers: Sampler[], output: import('tone').Gain) {
+  constructor(samplers: Sampler[], layers: readonly LayerSpec[]) {
     this.samplers = samplers
-    this.output = output
-  }
-
-  get loaded(): boolean {
-    return this.samplers.every((sampler) => sampler.loaded)
+    this.layers = layers
   }
 
   /**
@@ -47,7 +61,7 @@ class LayeredPiano {
    */
   attack(pitch: number, time: number | undefined, midi: number, loudness: number): void {
     const note = nameOf(pitch)
-    for (const entry of layerMix(midi)) {
+    for (const entry of layerMix(midi, this.layers)) {
       const sampler = this.samplers[entry.index]
       if (!sampler) continue
       sampler.triggerAttack(note, time, layerVelocity(entry.gain, loudness))
@@ -57,7 +71,7 @@ class LayeredPiano {
   /** Strike and let go after `seconds`, for grace notes and ornaments. */
   attackRelease(pitch: number, seconds: number, time: number | undefined, midi: number, loudness: number): void {
     const note = nameOf(pitch)
-    for (const entry of layerMix(midi)) {
+    for (const entry of layerMix(midi, this.layers)) {
       const sampler = this.samplers[entry.index]
       if (!sampler) continue
       sampler.triggerAttackRelease(note, seconds, time, layerVelocity(entry.gain, loudness))
@@ -75,36 +89,104 @@ class LayeredPiano {
     for (const sampler of this.samplers) sampler.releaseAll(time)
   }
 
-  connectOutput(): void {
-    for (const sampler of this.samplers) sampler.connect(this.output)
+  dispose(): void {
+    for (const sampler of this.samplers) sampler.dispose()
   }
 }
 
 export function pianoReady(): boolean {
-  return piano?.loaded ?? false
+  return piano != null && pianoSet === audioPrefs.pianoSet
 }
 
-/** Load the local Salamander samples. Call this from a click or a key, not at startup. */
+/**
+ * The output every set plays into, built once: the volume, and the pedal resonance behind it.
+ * With the pedal down every string rings along. The response is every string's own tone
+ * summed, and a gain behind it stands in for the dampers. It loads on its own, so a missing
+ * file costs the resonance and never the piano. The native node is used because Tone's
+ * Convolver rebuilds its node on load and the rebuilt one normalizes the response, which
+ * would undo the calibrated level.
+ */
+function ensureOutput(Tone: ToneModule): { gain: import('tone').Gain; resonance: ConvolverNode } {
+  if (pianoGain && resonance) return { gain: pianoGain, resonance }
+  const gain = new Tone.Gain(audioPrefs.muted ? 0 : audioPrefs.piano).toDestination()
+  const node = Tone.getContext().createConvolver() as unknown as ConvolverNode
+  node.normalize = false
+  resonanceGain = new Tone.Gain(0).connect(gain)
+  Tone.connect(node, resonanceGain)
+  void Tone.ToneAudioBuffer.fromUrl(new URL('samples/piano/resonance.ogg', document.baseURI).href)
+    .then((buffer) => {
+      node.buffer = buffer.get() ?? null
+    })
+    .catch(() => {})
+  pianoGain = gain
+  resonance = node
+  return { gain, resonance: node }
+}
+
+/** Every layer of one set, resolved once all its recordings are decoded. */
+async function loadSet(Tone: ToneModule, set: PianoSet): Promise<LayeredPiano> {
+  const baseUrl = new URL(`samples/${set.dir}/`, document.baseURI).href
+  const samplers: Sampler[] = []
+  const loads = set.layers.map(
+    (layer) =>
+      new Promise<void>((resolve, reject) => {
+        const urls = Object.fromEntries(SAMPLE_NOTES.map((note) => [note, `${layer.id}/${sampleFile(note)}.ogg`]))
+        samplers.push(new Tone.Sampler({ urls, baseUrl, release: 0.6, onload: resolve, onerror: reject }))
+      }),
+  )
+  try {
+    await Promise.all(loads)
+  } catch (error) {
+    for (const sampler of samplers) sampler.dispose()
+    throw error
+  }
+  return new LayeredPiano(samplers, set.layers)
+}
+
+/**
+ * Load the local Salamander samples of the chosen set. Call this from a click or a key, not
+ * at startup. Switching sets loads the new one while the old one keeps playing, and swaps
+ * them once it is ready; if the new one fails to load, the old one stays.
+ */
 export function ensurePiano(): Promise<void> {
-  if (piano?.loaded) return Promise.resolve()
+  if (piano && pianoSet === audioPrefs.pianoSet) return Promise.resolve()
   if (loading) return loading
+  const wanted = audioPrefs.pianoSet
   loading = (async () => {
     const Tone = await toneModule()
     await Tone.start()
-    pianoGain = new Tone.Gain(audioPrefs.muted ? 0 : audioPrefs.piano).toDestination()
-    const baseUrl = new URL('samples/piano/', document.baseURI).href
-    const samplers = PIANO_LAYERS.map((layer) => {
-      const urls = Object.fromEntries(
-        SAMPLE_NOTES.map((note) => [note, `${layer.id}/${sampleFile(note)}.ogg`]),
-      )
-      return new Tone.Sampler({ urls, baseUrl, release: 0.6 })
-    })
-    piano = new LayeredPiano(samplers, pianoGain)
-    piano.connectOutput()
-    await Tone.loaded()
+    const output = ensureOutput(Tone)
+    const next = await loadSet(Tone, PIANO_SETS[wanted])
+    for (const sampler of next.samplers) {
+      sampler.connect(output.gain)
+      sampler.connect(output.resonance)
+    }
+    const old = piano
+    piano = next
+    pianoSet = wanted
+    old?.releaseAll()
+    old?.dispose()
     applyPianoGain()
-  })()
+  })().finally(() => {
+    loading = null
+    // The choice changed again while this set loaded, so go on to the newest one.
+    if (piano && pianoSet !== audioPrefs.pianoSet) void ensurePiano().catch(() => {})
+  })
   return loading
+}
+
+/** Lift or drop the dampers at `time`: open while the score's pedal or the player's monitored pedal is down. */
+function applyResonance(time: number): void {
+  if (!resonanceGain || !tone) return
+  const open = scorePedal || (audioPrefs.monitor && pedalDown)
+  const gain = resonanceGain.gain
+  gain.cancelAndHoldAtTime(time)
+  gain.setTargetAtTime(open ? tone.dbToGain(RESONANCE_IR_DB) : 0, time, open ? RESONANCE_OPEN : RESONANCE_DAMP)
+}
+
+function setScorePedal(down: boolean, time?: number): void {
+  scorePedal = down
+  applyResonance(time ?? tone?.now() ?? 0)
 }
 
 function applyPianoGain(): void {
@@ -114,6 +196,8 @@ function applyPianoGain(): void {
 
 subscribeAudioPrefs(() => {
   applyPianoGain()
+  // A piano already in use moves to the newly chosen set at once; an unused one waits for its first note.
+  if (piano && pianoSet !== audioPrefs.pianoSet) void ensurePiano().catch(() => {})
 })
 
 function nameOf(pitch: number): string {
@@ -123,7 +207,8 @@ function nameOf(pitch: number): string {
 /** Sound a key the player pressed. The caller decides whether keys should sound at all. */
 export async function monitorNote(pitch: number, velocity: number, on: boolean): Promise<void> {
   if (audioPrefs.muted) return
-  await ensurePiano()
+  // While another set loads, keys keep sounding on the one already here.
+  if (!piano) await ensurePiano()
   if (!piano) return
   const Tone = await toneModule()
   if (on) {
@@ -145,9 +230,10 @@ export async function monitorNote(pitch: number, velocity: number, on: boolean):
 export async function monitorPedal(down: boolean): Promise<void> {
   if (!audioPrefs.monitor) return
   pedalDown = down
-  if (down || !piano) return
-  await ensurePiano()
+  if (!piano) return
   const Tone = await toneModule()
+  applyResonance(Tone.now())
+  if (down) return
   for (const pitch of caught) {
     if (!fingers.has(pitch)) piano.release(pitch, Tone.now())
   }
@@ -213,6 +299,8 @@ export async function startDemo(options: {
   countInBeats?: number
   /** Printed tempo changes. When present the score's own speed is followed. */
   tempos?: readonly TempoMark[]
+  /** Sustain-pedal presses, which open the string resonance. */
+  pedals?: readonly PedalSpan[]
   onBeat: (beat: number) => void
   onSounding?: (notes: readonly DemoNote[]) => void
   onEnded?: () => void
@@ -303,6 +391,9 @@ export async function startDemo(options: {
       piano?.release(note.pitch, time)
     }, musicalTime(Math.max(0, at(releaseAt))))
   }
+  for (const event of pedalEvents(options.pedals ?? [], start, end)) {
+    Tone.Transport.schedule((time) => setScorePedal(event.down, time), musicalTime(Math.max(0, at(event.beat))))
+  }
   const cursor = Tone.Transport.scheduleRepeat(() => {
     const units = Tone.Transport.ticks / Tone.Transport.PPQ
     const beat = warp.toBeat(units - countIn + origin)
@@ -321,8 +412,9 @@ export async function startDemo(options: {
   if (options.loop) {
     // The transport jumps back before anything scheduled exactly on the loop end
     // can fire, so let go of the last chord just before the wrap.
-    Tone.Transport.schedule(() => {
+    Tone.Transport.schedule((time) => {
       piano?.releaseAll()
+      setScorePedal(false, time)
     }, musicalTime(Math.max(0, countIn + spanUnits - 0.02)))
   }
   Tone.Transport.start()
@@ -335,6 +427,7 @@ export async function startDemo(options: {
     // Stopping the transport drops the scheduled releases, so anything still
     // ringing has to be let go by hand.
     piano?.releaseAll()
+    setScorePedal(false)
     demoStop = null
   }
 }
@@ -348,6 +441,7 @@ export function pauseDemo(): void {
     tone.Transport.pause()
     // The transport clock stops, so scheduled releases never fire while paused.
     piano?.releaseAll()
+    setScorePedal(false)
   }
 }
 
@@ -365,6 +459,8 @@ export async function scheduleAccompaniment(
   bpm: number,
   countInBeats: number,
   startBeat: number,
+  /** Sustain-pedal presses, which open the string resonance while these notes play. */
+  pedals: readonly PedalSpan[] = [],
 ): Promise<() => void> {
   if (audioPrefs.muted || notes.length === 0) return () => {}
   await ensurePiano()
@@ -391,7 +487,13 @@ export async function scheduleAccompaniment(
       )
     }
   }
+  const last = notes.reduce((end, note) => Math.max(end, note.beat + (note.gate ?? note.duration)), startBeat)
+  for (const event of pedalEvents(pedals, startBeat, last)) {
+    const at = (countInBeats + event.beat - startBeat) * quarter
+    ids.push(Tone.Transport.schedule((time) => setScorePedal(event.down, time), Math.max(0, at)))
+  }
   return () => {
     for (const id of ids) Tone.Transport.clear(id)
+    setScorePedal(false)
   }
 }

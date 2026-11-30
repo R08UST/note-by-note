@@ -529,6 +529,7 @@ export function usePractice({
           options.bpm,
           countInBeats,
           runRef.current.originBeat,
+          expression?.pedals,
         )
       }
       if (runIdRef.current !== runId || statusRef.current !== 'countin') return

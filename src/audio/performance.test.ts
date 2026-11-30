@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  pedalEvents,
   buildWarp,
   compilePerformance,
   midiVelocityAt,
@@ -245,12 +246,13 @@ describe('compilePerformance', () => {
     expect(short.midi).toBeLessThan(staccato.midi)
   })
 
-  it('keeps the pedal of one staff off the other', () => {
+  it('holds both hands with a pedal printed under one staff', () => {
     const pedals = [{ downBeat: 0, upBeat: 4, staff: 2 }]
     const [right] = compilePerformance([note({ pitch: 72, staff: 1, duration: 1 })], { pedals })
     const [left] = compilePerformance([note({ pitch: 48, staff: 2, duration: 1 })], { pedals })
-    // The pedal is printed under the left hand, so only that hand is held.
-    expect(left.gate).toBeGreaterThan(right.gate)
+    // The pedal is printed under the left hand, but it lifts every damper.
+    expect(right.gate).toBeCloseTo(4)
+    expect(left.gate).toBeCloseTo(4)
   })
 
   it('leaves a plain note without extras', () => {
@@ -303,5 +305,27 @@ describe('warp', () => {
     // Beats 0–4 at 60 bpm take four transport quarters; beats 4–8 at 120 take two.
     expect(warp.toUnits(4)).toBeCloseTo(4)
     expect(warp.toUnits(8)).toBeCloseTo(6)
+  })
+})
+
+describe('pedalEvents', () => {
+  it('clips presses to the played span and lifts before a re-catch on the same beat', () => {
+    const pedals = [
+      { downBeat: 0, upBeat: 4 },
+      { downBeat: 4, upBeat: 8 },
+      { downBeat: 10, upBeat: null },
+    ]
+    expect(pedalEvents(pedals, 2, 12)).toEqual([
+      { beat: 2, down: true },
+      { beat: 4, down: false },
+      { beat: 4.125, down: true },
+      { beat: 8, down: false },
+      { beat: 10, down: true },
+      { beat: 12, down: false },
+    ])
+  })
+
+  it('skips presses outside the span', () => {
+    expect(pedalEvents([{ downBeat: 0, upBeat: 2 }], 4, 8)).toEqual([])
   })
 })

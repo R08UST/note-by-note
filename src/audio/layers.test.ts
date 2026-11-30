@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { existsSync } from 'node:fs'
-import { PIANO_LAYERS, SAMPLE_NOTES, layerMix, layerVelocity, sampleFile } from './layers'
+import { PIANO_LAYERS, PIANO_SETS, SAMPLE_NOTES, layerMix, layerVelocity, sampleFile } from './layers'
 
 const layers = [
   { id: 'soft', velocity: 34 },
@@ -78,13 +78,23 @@ describe('the shipped layers', () => {
 })
 
 describe('shipped samples', () => {
-  it('has a file for every pitch in every layer', () => {
-    const directory = `${process.cwd()}/public/samples/piano`
-    for (const layer of PIANO_LAYERS) {
-      for (const note of SAMPLE_NOTES) {
-        const path = `${directory}/${layer.id}/${sampleFile(note)}.ogg`
-        expect(existsSync(path), path).toBe(true)
+  it('has a file for every pitch in every layer of every set', () => {
+    for (const set of Object.values(PIANO_SETS)) {
+      const directory = `${process.cwd()}/public/samples/${set.dir}`
+      for (const layer of set.layers) {
+        for (const note of SAMPLE_NOTES) {
+          const path = `${directory}/${layer.id}/${sampleFile(note)}.ogg`
+          expect(existsSync(path), path).toBe(true)
+        }
       }
+    }
+  })
+
+  it('orders every set from the softest strike to the hardest', () => {
+    for (const set of Object.values(PIANO_SETS)) {
+      const velocities = set.layers.map((layer) => layer.velocity)
+      expect(velocities).toEqual([...velocities].sort((a, b) => a - b))
+      expect(set.layers.every((layer) => layer.source != null)).toBe(true)
     }
   })
 

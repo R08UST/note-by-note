@@ -13,6 +13,7 @@ import { measureReach } from '../report/summary'
 import { noteName } from '../score/pitch'
 import { TABS, hashOpensPicker, tabFromHash, type TabId } from './tabs'
 import { audioPrefs, setAudioPrefs } from '../audio/prefs'
+import type { PianoSetId } from '../audio/layers'
 import type { Expression } from '../audio/performance'
 import { deleteUserScore, getUserScore, listRuns, listTrainRuns, listUserScores, loadPracticeRange, loadSettings, savePracticeRange, saveSettings, saveUserScore, updateUserScore, type RunRecord, type SavedScore, type TrainRunRecord } from '../storage/db'
 import { ListenBar, type ListenHandle } from './ListenBar'
@@ -90,7 +91,7 @@ export function PracticeApp() {
   const [rangeReady, setRangeReady] = useState('')
   const [latencyOffsetMs, setLatencyOffsetMs] = useState(0)
   const [continuous, setContinuous] = useState(true)
-  const [sound, setSound] = useState({ muted: false, piano: 0.8, metro: 0.7, monitor: false, accompany: false })
+  const [sound, setSound] = useState({ muted: false, piano: 0.8, metro: 0.7, monitor: false, accompany: false, pianoSet: 'light' as PianoSetId })
   const [keyboardEnabled, setKeyboardEnabled] = useState(true)
   const [keyboardOpen, setKeyboardOpen] = useState(false)
   const [scoreZoom, setScoreZoom] = useState(1)
@@ -260,6 +261,7 @@ export function PracticeApp() {
         metro: settings.metroVolume ?? 0.7,
         monitor: settings.monitor ?? false,
         accompany: settings.accompany ?? false,
+        pianoSet: settings.pianoSet ?? 'light',
       })
       setSound({
         muted: settings.muted ?? false,
@@ -267,6 +269,7 @@ export function PracticeApp() {
         metro: settings.metroVolume ?? 0.7,
         monitor: settings.monitor ?? false,
         accompany: settings.accompany ?? false,
+        pianoSet: settings.pianoSet ?? 'light',
       })
       setKeyboardOpen(settings.keyboardOpen === true)
       if (typeof settings.scoreZoom === 'number' && settings.scoreZoom >= 0.6 && settings.scoreZoom <= 2.2) setScoreZoom(settings.scoreZoom)
@@ -292,6 +295,7 @@ export function PracticeApp() {
       muted: sound.muted,
       pianoVolume: sound.piano,
       metroVolume: sound.metro,
+      pianoSet: sound.pianoSet,
       keyboardOpen,
       scoreZoom,
       focusMode,
@@ -1190,7 +1194,8 @@ export function PracticeApp() {
                       xml: piece.xml,
                       notes,
                       time: parsed.score?.timeSignature ?? { beats: 4, beatType: 4 },
-                      bpm: parsed.score?.tempos[0]?.bpm ?? null,
+                      bpm: parsed.score?.tempos.find((mark) => !mark.implied)?.bpm ?? null,
+                      expression,
                     }
                   : null
               }
@@ -1264,7 +1269,7 @@ export function PracticeApp() {
           </p>
           </details>
           <h3>声音</h3>
-          <p className="device-note">钢琴音色在第一次播放时才下载，存在本站，不会去外站取。键盘如果自己会响，监听保持关闭。</p>
+          <p className="device-note">钢琴音色在第一次播放时才下载，存在本站，不会去外站取。换音色时，新的下载好之前仍用旧的。键盘如果自己会响，监听保持关闭。</p>
           <label className="check">
             <input
               type="checkbox"
@@ -1300,6 +1305,20 @@ export function PracticeApp() {
               }}
             />
             节奏练习时播放另一只手
+          </label>
+          <label className="field latency">
+            <span>钢琴音色</span>
+            <select
+              value={sound.pianoSet}
+              onChange={(event) => {
+                const pianoSet = event.target.value as PianoSetId
+                setSound((current) => ({ ...current, pianoSet }))
+                setAudioPrefs({ pianoSet })
+              }}
+            >
+              <option value="light">精简（约 3 MB，加载快，手机也能用）</option>
+              <option value="full">高品质（约 8 MB，力度层多一倍、余音更长，适合电脑）</option>
+            </select>
           </label>
           <label className="field latency">
             <span>钢琴音量 {Math.round(sound.piano * 100)}</span>

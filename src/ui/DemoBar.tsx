@@ -56,6 +56,7 @@ export function DemoBar({ notes, bpm, startBeat, endBeat, practiceHands, loop, d
       loop,
       countInBeats,
       tempos: scoreTempo ? expression?.tempos : undefined,
+      pedals: expression?.pedals,
       onBeat,
       onEnded: () => setPlaying(false),
     })

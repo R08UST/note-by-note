@@ -17,6 +17,8 @@ export interface SettingsRecord {
   accompany?: boolean
   muted?: boolean
   pianoVolume?: number
+  /** Piano recordings: 'light' loads fast, 'full' has more strikes and longer tails. Light when omitted. */
+  pianoSet?: 'light' | 'full'
   metroVolume?: number
   /** On-screen keyboard stays open. Collapsed when omitted. */
   keyboardOpen?: boolean

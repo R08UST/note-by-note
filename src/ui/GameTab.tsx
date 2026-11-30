@@ -3,7 +3,7 @@ import { HIT_STYLES, NOTE_STYLES, type HitStyleId, type NoteStyleId } from '../g
 import { GRADE_LABEL, gradeOf, tally, type Grade } from '../game/tally'
 import type { PlayedEvent, ScoreNote } from '../judge/types'
 import { pitchForCode } from '../midi/keyboardMap'
-import { compilePerformance } from '../audio/performance'
+import { compilePerformance, type Expression } from '../audio/performance'
 import { MUSIC_MODES, songNotes, type MusicMode } from '../game/music'
 import { selectHands, type HandSelection } from '../modes/hands'
 import { isPopular, pieceTitle, rankSearch, type CatalogPiece } from '../score/catalog'
@@ -91,7 +91,7 @@ interface GameTabProps {
   active: boolean
   keyboardEnabled: boolean
   latencyOffsetMs: number
-  piece: { id: string; title: string; xml: string; notes: ScoreNote[]; time: TimeSignature; bpm: number | null } | null
+  piece: { id: string; title: string; xml: string; notes: ScoreNote[]; time: TimeSignature; bpm: number | null; expression?: Expression } | null
   catalog: CatalogPiece[]
   onPick: (entry: CatalogPiece) => Promise<void>
   inputRef: { current: (event: PlayedEvent) => void }
@@ -127,6 +127,7 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
   // The piece object is rebuilt on every render of the shell, but its notes are not.
   // A new note list resets the run, so key the memo on the notes.
   const pieceNotes = piece?.notes
+  const pieceExpression = piece?.expression
   const notes = useMemo(() => (pieceNotes ? selectHands(pieceNotes, prefs.hands) : []), [pieceNotes, prefs.hands])
   const byId = useMemo(() => new Map(notes.map((note) => [note.id, note])), [notes])
   const bpm = Math.round(Math.min(200, Math.max(30, (piece?.bpm ?? 100) * prefs.speed)))
@@ -180,10 +181,10 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
       songStop.current?.()
       songStop.current = null
       if (!pieceNotes) return
-      const song = songNotes(compilePerformance(pieceNotes), prefs.hands, prefs.music)
+      const song = songNotes(compilePerformance(pieceNotes, pieceExpression), prefs.hands, prefs.music)
       if (song.length === 0) return
       void import('../audio/engine')
-        .then((engine) => engine.scheduleAccompaniment(song, bpm, countIn, 0))
+        .then((engine) => engine.scheduleAccompaniment(song, bpm, countIn, 0, pieceExpression?.pedals))
         .then((stop) => {
           songStop.current = stop
         })

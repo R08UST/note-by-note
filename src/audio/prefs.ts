@@ -1,4 +1,5 @@
 /** Plain settings. The sampler stays unloaded until something asks it to play. */
+import type { PianoSetId } from './layers'
 
 export interface AudioPrefs {
   muted: boolean
@@ -10,6 +11,8 @@ export interface AudioPrefs {
   monitor: boolean
   /** During practice, play the hand the user is not practicing. */
   accompany: boolean
+  /** Which recordings the piano plays: the light set or the full one. */
+  pianoSet: PianoSetId
 }
 
 export const audioPrefs: AudioPrefs = {
@@ -18,6 +21,7 @@ export const audioPrefs: AudioPrefs = {
   metro: 0.7,
   monitor: false,
   accompany: false,
+  pianoSet: 'light',
 }
 
 const listeners = new Set<() => void>()
