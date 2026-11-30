@@ -96,20 +96,24 @@ export function scrollCursorIntoView(cursor: HTMLElement): void {
   frame.scrollTop = Math.max(0, frame.scrollTop + line.top - top - gap)
 }
 
-/** How far in from the left edge a sideways strip keeps the cursor, so the bars ahead stay in view. */
-export const STRIP_LEAD = 0.25
+/** Where a page turn leaves the cursor, as a share of the strip's width from the left. */
+export const STRIP_LEAD = 0.12
+/** How far across the strip the cursor may travel before the page turns. */
+export const STRIP_TURN = 0.7
 
 /**
- * The scroll position that puts the cursor `STRIP_LEAD` of the way into a sideways strip,
- * or null when it is already there. Positions are on screen, as from getBoundingClientRect.
+ * The scroll position for a sideways strip, or null to leave it still. The line stays
+ * put while the cursor crosses it, which keeps the notes readable, and turns a page
+ * once the cursor nears the right edge or has gone off the left one. Positions are on
+ * screen, as from getBoundingClientRect.
  */
 export function stripScrollTarget(cursorLeft: number, frameLeft: number, frameWidth: number, scrollLeft: number): number | null {
-  const shift = cursorLeft - frameLeft - frameWidth * STRIP_LEAD
-  if (Math.abs(shift) < 4) return null
-  return Math.max(0, scrollLeft + shift)
+  const at = cursorLeft - frameLeft
+  if (at >= 0 && at <= frameWidth * STRIP_TURN) return null
+  return Math.max(0, scrollLeft + at - frameWidth * STRIP_LEAD)
 }
 
-/** Slide a one-line strip sideways so the cursor keeps the next bars in view. */
+/** Turn a page of a one-line strip when the cursor nears its edge, so the bars ahead stay in view. */
 export function scrollStripToCursor(cursor: HTMLElement): void {
   const frame = cursor.closest('.score-host')?.parentElement
   if (!frame) return

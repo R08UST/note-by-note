@@ -163,16 +163,20 @@ describe('score scroll', () => {
 })
 
 describe('stripScrollTarget', () => {
-  it('scrolls the cursor to a quarter of the way in', () => {
-    // A 1000 px strip with the cursor 700 px in: move it to 250 px.
-    expect(stripScrollTarget(700, 0, 1000, 100)).toBe(550)
+  it('keeps the strip still while the cursor crosses it', () => {
+    expect(stripScrollTarget(500, 0, 1000, 300)).toBeNull()
   })
 
-  it('leaves the strip alone when the cursor is already in place', () => {
-    expect(stripScrollTarget(252, 0, 1000, 300)).toBeNull()
+  it('turns the page near the right edge, leaving the cursor near the left', () => {
+    // A 1000 px strip with the cursor 750 px in: it lands 120 px in.
+    expect(stripScrollTarget(750, 0, 1000, 100)).toBe(730)
+  })
+
+  it('turns back when the cursor is off the left edge', () => {
+    expect(stripScrollTarget(-50, 0, 1000, 2000)).toBe(1830)
   })
 
   it('never scrolls before the start', () => {
-    expect(stripScrollTarget(50, 0, 1000, 100)).toBe(0)
+    expect(stripScrollTarget(-50, 0, 1000, 100)).toBe(0)
   })
 })

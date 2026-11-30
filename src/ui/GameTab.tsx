@@ -398,7 +398,7 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
       </div>
 
       {piece && pieceNotes && prefs.sheet && !sheetError && (
-        // The whole piece is one long line that slides left, so the bars ahead are always in view.
+        // The whole piece is one long line that turns a page as the cursor nears the right edge.
         <div className="game-sheet">
           <Suspense fallback={null}>
             <ScoreView
@@ -407,7 +407,7 @@ export function GameTab({ active, keyboardEnabled, latencyOffsetMs, piece, catal
               ref={sheetRef}
               title={false}
               strip
-              zoom={0.6}
+              zoom={0.8}
               onReady={() => sheetRef.current?.prepare(prefs.hands, 0)}
               onError={() => setSheetError(true)}
             />
