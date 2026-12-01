@@ -150,6 +150,7 @@ const CHINESE = new Map<string, string>([
   ['Louis-Claude Daquin', '达坎'],
   ['Hiroyuki Sawano', '泽野弘之'],
   ['Victor Herbert', '赫伯特'],
+  ['Dmitri Shostakovich', '肖斯塔科维奇'],
   ['Anton Rubinstein', '鲁宾斯坦'],
   ['Giacomo Puccini', '普契尼'],
   ['Satoru Kosaki', '神前晓'],
