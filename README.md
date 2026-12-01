@@ -17,10 +17,13 @@ Middle C is MIDI 60. Staff 1 is the right hand and staff 2 is the left. The on-s
 
 ```bash
 npm install
+npm run fetch-assets   # library scores and piano samples, about 80 MB, not stored in git (needs ssh to the server)
 npm test
 npm run fetch-models   # ONNX weights for 识谱, about 213 MB, not stored in git
 npm run dev
 ```
+
+The library scores (`public/pieces/`, except the curated source lists) and the piano samples (`public/samples/`) are kept on disk and on the deployed site, not in git. `npm run fetch-assets` copies them from the server and keeps any file that already exists locally. Without them the library tests skip.
 
 The dev server is at [http://127.0.0.1:4317](http://127.0.0.1:4317). Use Chrome or Edge. Web MIDI only works in a secure context, and localhost counts.
 

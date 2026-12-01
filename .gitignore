@@ -24,3 +24,18 @@ scripts/.parse-score.mjs
 *.njsproj
 *.sln
 *.sw?
+
+# Local deploy packages (deploy.ps1 -KeepPackage / -DryRun)
+deploy*.tgz
+
+# Library scores, the manifest built from them, and the piano samples stay out of git:
+# they live on disk and on the deployed site. `npm run fetch-assets` fills a fresh clone.
+# The curated source lists that smoke-library reads stay tracked.
+public/pieces/*
+!public/pieces/etudes.json
+!public/pieces/method.json
+!public/pieces/mutopia.json
+!public/pieces/mutopia-skipped.json
+!public/pieces/noctave.json
+!public/pieces/pdmx.json
+public/samples/

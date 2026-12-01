@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { parseMusicXml } from './parseMusicXml'
 import { compilePerformance } from '../audio/performance'
@@ -24,7 +24,8 @@ function files(): string[] {
   return all.filter((_, index) => index % step === 0)
 }
 
-describe('library expression', () => {
+// The scores are not in git; `npm run fetch-assets` brings them.
+describe.skipIf(!existsSync(`${directory}/manifest.json`))('library expression', () => {
   it('parses every bundled score and keeps its expression usable', () => {
     const names = files()
     let withDynamics = 0

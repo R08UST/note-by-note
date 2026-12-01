@@ -11,6 +11,7 @@
     "preview": "vite preview --host 127.0.0.1 --port 4318",
     "test": "vitest run",
     "fetch-models": "node scripts/fetch-homr-models.mjs",
+    "fetch-assets": "node scripts/fetch-assets.mjs",
     "smoke-library": "node scripts/smoke-library.mjs"
   },
   "dependencies": {

@@ -78,7 +78,8 @@ describe('the shipped layers', () => {
 })
 
 describe('shipped samples', () => {
-  it('has a file for every pitch in every layer of every set', () => {
+  // The samples are not in git; `npm run fetch-assets` brings them.
+  it.skipIf(!existsSync(`${process.cwd()}/public/samples`))('has a file for every pitch in every layer of every set', () => {
     for (const set of Object.values(PIANO_SETS)) {
       const directory = `${process.cwd()}/public/samples/${set.dir}`
       for (const layer of set.layers) {

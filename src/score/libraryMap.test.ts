@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -16,7 +16,8 @@ function filesUnder(dir: string): string[] {
   return found
 }
 
-describe('library engraving', () => {
+// The scores are not in git; `npm run fetch-assets` brings them.
+describe.skipIf(!existsSync(path.join(root, 'public/pieces/manifest.json')))('library engraving', () => {
   it('draws every judged note', () => {
     const scores = filesUnder(path.join(root, 'public/pieces')).filter((file) => !file.endsWith('container.xml'))
     expect(scores.length).toBeGreaterThan(1000)
