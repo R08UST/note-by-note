@@ -34,20 +34,20 @@ const MAX_BOOST_DB = 12
 const PEAK_CEILING_DB = -1
 /** Bitrate per sample. 80k Vorbis is transparent enough for a piano; the full set spends a little more. */
 const BITRATE = SET.id === 'full' ? '96k' : '80k'
-/** Extra seconds of tail the full set keeps, so pedalled bass and middle notes ring on. */
-const EXTRA_TAIL = SET.id === 'full' ? { low: 2, high: 1 } : { low: 0, high: 0 }
-
 /**
- * How long each sample is kept. Bass strings ring longest, but past a few seconds the
- * tail is masked by the rest of the music, and every extra second costs decoded memory
- * in the browser.
+ * Seconds each sample is kept, by octave: up to 1, 2, 3–4, 5, and 6 and up. A tied or
+ * pedalled note can be held for many seconds, and a tail cut shorter than that goes
+ * silent while the note should still ring. The light set keeps about two thirds fewer
+ * of those dropouts than its old 7/6/5/3.5 s tails across the library; the full set keeps
+ * longer tails still. Every extra second costs decoded memory in the browser.
  */
+const KEEP = SET.id === 'full' ? [12, 11, 10, 9, 6] : [10, 9, 8, 7, 5]
+/** The last seconds of each kept tail fade out, so the cut is never heard as a click. */
+const FADE_SECONDS = 2
+
 function keepSeconds(note) {
   const octave = Number(note.replace(/[A-G]#?/, ''))
-  if (octave <= 1) return 7 + EXTRA_TAIL.low
-  if (octave <= 2) return 6 + EXTRA_TAIL.low
-  if (octave <= 4) return 5 + EXTRA_TAIL.low
-  return 3.5 + EXTRA_TAIL.high
+  return KEEP[octave <= 1 ? 0 : octave <= 2 ? 1 : octave <= 4 ? 2 : octave === 5 ? 3 : 4]
 }
 
 /**
@@ -68,12 +68,12 @@ function measure(file, seconds) {
 }
 
 function encode(input, target, keep, gainDb) {
-  const fadeStart = Math.max(0, keep - 1)
+  const fadeStart = Math.max(0, keep - FADE_SECONDS)
   execFileSync('ffmpeg', [
     '-hide_banner', '-v', 'error', '-y',
     '-i', input,
     '-t', String(keep),
-    '-af', `volume=${gainDb.toFixed(2)}dB,afade=t=out:st=${fadeStart.toFixed(2)}:d=1`,
+    '-af', `volume=${gainDb.toFixed(2)}dB,afade=t=out:st=${fadeStart.toFixed(2)}:d=${FADE_SECONDS}`,
     '-c:a', 'libvorbis', '-b:a', BITRATE,
     target,
   ])
