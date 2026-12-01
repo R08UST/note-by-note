@@ -10,6 +10,8 @@ type Sampler = import('tone').Sampler
 
 let tone: ToneModule | null = null
 let piano: LayeredPiano | null = null
+/** The player's own keys: the same recordings as `piano`, on samplers of their own. */
+let keys: LayeredPiano | null = null
 /** The set `piano` was built from. */
 let pianoSet: PianoSetId | null = null
 /** The pedal resonance every set plays into. */
@@ -123,24 +125,30 @@ function ensureOutput(Tone: ToneModule): { gain: import('tone').Gain; resonance:
   return { gain, resonance: node }
 }
 
-/** Every layer of one set, resolved once all its recordings are decoded. */
-async function loadSet(Tone: ToneModule, set: PianoSet): Promise<LayeredPiano> {
+/**
+ * Every layer of one set, resolved once all its recordings are decoded. Playback and the
+ * player's keys get separate samplers over the same decoded recordings, because a sampler's
+ * release stops every voice of that pitch: letting go of a key would cut the song's held note.
+ */
+async function loadSet(Tone: ToneModule, set: PianoSet): Promise<{ song: LayeredPiano; keys: LayeredPiano }> {
   const baseUrl = new URL(`samples/${set.dir}/`, document.baseURI).href
-  const samplers: Sampler[] = []
+  const buffers: import('tone').ToneAudioBuffers[] = []
   const loads = set.layers.map(
     (layer) =>
       new Promise<void>((resolve, reject) => {
         const urls = Object.fromEntries(SAMPLE_NOTES.map((note) => [note, `${layer.id}/${sampleFile(note)}.ogg`]))
-        samplers.push(new Tone.Sampler({ urls, baseUrl, release: 0.6, onload: resolve, onerror: reject }))
+        buffers.push(new Tone.ToneAudioBuffers({ urls, baseUrl, onload: resolve, onerror: reject }))
       }),
   )
   try {
     await Promise.all(loads)
   } catch (error) {
-    for (const sampler of samplers) sampler.dispose()
+    for (const layer of buffers) layer.dispose()
     throw error
   }
-  return new LayeredPiano(samplers, set.layers)
+  const samplers = (): Sampler[] =>
+    buffers.map((layer) => new Tone.Sampler({ urls: Object.fromEntries(SAMPLE_NOTES.map((note) => [note, layer.get(note)])), release: 0.6 }))
+  return { song: new LayeredPiano(samplers(), set.layers), keys: new LayeredPiano(samplers(), set.layers) }
 }
 
 /**
@@ -157,15 +165,18 @@ export function ensurePiano(): Promise<void> {
     await Tone.start()
     const output = ensureOutput(Tone)
     const next = await loadSet(Tone, PIANO_SETS[wanted])
-    for (const sampler of next.samplers) {
+    for (const sampler of [...next.song.samplers, ...next.keys.samplers]) {
       sampler.connect(output.gain)
       sampler.connect(output.resonance)
     }
-    const old = piano
-    piano = next
+    const old = [piano, keys]
+    piano = next.song
+    keys = next.keys
     pianoSet = wanted
-    old?.releaseAll()
-    old?.dispose()
+    for (const set of old) {
+      set?.releaseAll()
+      set?.dispose()
+    }
     applyPianoGain()
   })().finally(() => {
     loading = null
@@ -208,15 +219,15 @@ function nameOf(pitch: number): string {
 export async function monitorNote(pitch: number, velocity: number, on: boolean): Promise<void> {
   if (audioPrefs.muted) return
   // While another set loads, keys keep sounding on the one already here.
-  if (!piano) await ensurePiano()
-  if (!piano) return
+  if (!keys) await ensurePiano()
+  if (!keys) return
   const Tone = await toneModule()
   if (on) {
     fingers.add(pitch)
     caught.delete(pitch)
     const midi = Math.min(127, Math.max(1, velocity))
     // A real key strike is both the timbre and the loudness of that velocity.
-    piano.attack(pitch, Tone.now(), midi, velocityGain(midi))
+    keys.attack(pitch, Tone.now(), midi, velocityGain(midi))
     return
   }
   fingers.delete(pitch)
@@ -224,18 +235,18 @@ export async function monitorNote(pitch: number, velocity: number, on: boolean):
     caught.add(pitch)
     return
   }
-  piano.release(pitch, Tone.now())
+  keys.release(pitch, Tone.now())
 }
 
 export async function monitorPedal(down: boolean): Promise<void> {
   if (!audioPrefs.monitor) return
   pedalDown = down
-  if (!piano) return
+  if (!keys) return
   const Tone = await toneModule()
   applyResonance(Tone.now())
   if (down) return
   for (const pitch of caught) {
-    if (!fingers.has(pitch)) piano.release(pitch, Tone.now())
+    if (!fingers.has(pitch)) keys.release(pitch, Tone.now())
   }
   caught.clear()
 }
