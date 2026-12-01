@@ -14,7 +14,7 @@ import { noteName } from '../score/pitch'
 import { TABS, hashOpensPicker, tabFromHash, type TabId } from './tabs'
 import { audioPrefs, setAudioPrefs } from '../audio/prefs'
 import type { PianoSetId } from '../audio/layers'
-import type { Expression } from '../audio/performance'
+import { autoPedals, type Expression } from '../audio/performance'
 import { deleteUserScore, getUserScore, listRuns, listTrainRuns, listUserScores, loadPracticeRange, loadSettings, savePracticeRange, saveSettings, saveUserScore, updateUserScore, type RunRecord, type SavedScore, type TrainRunRecord } from '../storage/db'
 import { ListenBar, type ListenHandle } from './ListenBar'
 import { Controls } from './Controls'
@@ -91,7 +91,7 @@ export function PracticeApp() {
   const [rangeReady, setRangeReady] = useState('')
   const [latencyOffsetMs, setLatencyOffsetMs] = useState(0)
   const [continuous, setContinuous] = useState(true)
-  const [sound, setSound] = useState({ muted: false, piano: 0.8, metro: 0.7, monitor: false, accompany: false, pianoSet: 'light' as PianoSetId })
+  const [sound, setSound] = useState({ muted: false, piano: 0.8, metro: 0.7, monitor: false, accompany: false, pianoSet: 'light' as PianoSetId, autoPedal: true })
   const [keyboardEnabled, setKeyboardEnabled] = useState(true)
   const [keyboardOpen, setKeyboardOpen] = useState(false)
   const [scoreZoom, setScoreZoom] = useState(1)
@@ -157,16 +157,17 @@ export function PracticeApp() {
     if (listenVoice === 'other') return hands === 'both' ? notes : notes.filter((note) => note.hand !== hands)
     return notes.filter((note) => note.hand === listenVoice)
   }, [notes, listenVoice, hands])
-  // Everything the score prints about how it should sound, handed to playback.
-  const expression = useMemo<Expression>(
-    () => ({
+  // Everything the score prints about how it should sound, handed to playback. A score
+  // that prints no pedal gets one changed every bar, unless that is turned off.
+  const expression = useMemo<Expression>(() => {
+    const printed = parsed.score?.pedals ?? []
+    return {
       dynamics: parsed.score?.dynamics ?? [],
       wedges: parsed.score?.wedges ?? [],
-      pedals: parsed.score?.pedals ?? [],
+      pedals: printed.length === 0 && sound.autoPedal ? autoPedals(parsed.score?.notes ?? []) : printed,
       tempos: parsed.score?.tempos ?? [],
-    }),
-    [parsed.score],
-  )
+    }
+  }, [parsed.score, sound.autoPedal])
   useEffect(() => {
     setUndrawnIds([])
   }, [piece?.id])
@@ -270,6 +271,7 @@ export function PracticeApp() {
         monitor: settings.monitor ?? false,
         accompany: settings.accompany ?? false,
         pianoSet: settings.pianoSet ?? 'light',
+        autoPedal: settings.autoPedal ?? true,
       })
       setKeyboardOpen(settings.keyboardOpen === true)
       if (typeof settings.scoreZoom === 'number' && settings.scoreZoom >= 0.6 && settings.scoreZoom <= 2.2) setScoreZoom(settings.scoreZoom)
@@ -296,6 +298,7 @@ export function PracticeApp() {
       pianoVolume: sound.piano,
       metroVolume: sound.metro,
       pianoSet: sound.pianoSet,
+      autoPedal: sound.autoPedal,
       keyboardOpen,
       scoreZoom,
       focusMode,
@@ -1305,6 +1308,17 @@ export function PracticeApp() {
               }}
             />
             节奏练习时播放另一只手
+          </label>
+          <label className="check" title="谱上没有踏板记号时，播放每小节换一次踏板：弹下第一个音后再踩，下一小节第一个音时换。">
+            <input
+              type="checkbox"
+              checked={sound.autoPedal}
+              onChange={(event) => {
+                const autoPedal = event.target.checked
+                setSound((current) => ({ ...current, autoPedal }))
+              }}
+            />
+            谱上没写踏板时自动踩踏板（每小节换一次）
           </label>
           <label className="field latency">
             <span>钢琴音色</span>

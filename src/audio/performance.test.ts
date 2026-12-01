@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  autoPedals,
   pedalEvents,
   buildWarp,
   compilePerformance,
@@ -327,5 +328,28 @@ describe('pedalEvents', () => {
 
   it('skips presses outside the span', () => {
     expect(pedalEvents([{ downBeat: 0, upBeat: 2 }], 4, 8)).toEqual([])
+  })
+})
+
+describe('autoPedals', () => {
+  it('presses once a bar and holds a note to the next bar', () => {
+    // A one-beat pickup, then a 4/4 bar whose half note is followed by a quarter.
+    const notes = [
+      note({ beat: 0, duration: 1, localBeat: 0, measure: 1 }),
+      note({ beat: 1, duration: 0.5, localBeat: 0, measure: 2, pitch: 64 }),
+      note({ beat: 3, duration: 1, localBeat: 2, measure: 2, pitch: 67 }),
+      note({ beat: 5, duration: 4, localBeat: 0, measure: 3, pitch: 72 }),
+    ]
+    const pedals = autoPedals(notes)
+    expect(pedals).toEqual([
+      { downBeat: 0, upBeat: 1 },
+      { downBeat: 1, upBeat: 5 },
+      { downBeat: 5, upBeat: 9 },
+    ])
+    // The bar's first note rings until the pedal changes on the next bar.
+    const held = compilePerformance(notes, { pedals }).find((performed) => performed.pitch === 64)
+    expect(held?.gate).toBeCloseTo(4)
+    // The new press goes down just after the note it catches.
+    expect(pedalEvents(pedals, 0, 9).find((event) => event.down && event.beat > 1)?.beat).toBeCloseTo(1.125)
   })
 })

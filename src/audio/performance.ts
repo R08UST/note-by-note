@@ -433,6 +433,18 @@ export function compilePerformance(
   })
 }
 
+/**
+ * A legato pedal for a score that prints none: one press per bar. Each press lifts on the
+ * next bar's first beat and `pedalEvents` catches the new one just after it, so the pedal
+ * goes down after the note it holds, as a pianist pedals. Bars come from the notes, so a
+ * bar of rests is held through by the bar before it.
+ */
+export function autoPedals(notes: readonly ScoreNote[]): PedalSpan[] {
+  const starts = [...new Set(notes.map((note) => note.beat - (note.localBeat ?? 0)))].sort((a, b) => a - b)
+  const end = notes.reduce((max, note) => Math.max(max, note.beat + note.duration), 0)
+  return starts.map((downBeat, index) => ({ downBeat, upBeat: starts[index + 1] ?? end }))
+}
+
 /** A press re-caught on the beat the last one lifted goes down this many beats later, so the dampers touch the strings in between. */
 const PEDAL_CATCH = 0.125
 

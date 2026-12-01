@@ -19,6 +19,8 @@ export interface SettingsRecord {
   pianoVolume?: number
   /** Piano recordings: 'light' loads fast, 'full' has more strikes and longer tails. Light when omitted. */
   pianoSet?: 'light' | 'full'
+  /** A score that prints no pedal is played with a pedal changed every bar. Default on. */
+  autoPedal?: boolean
   metroVolume?: number
   /** On-screen keyboard stays open. Collapsed when omitted. */
   keyboardOpen?: boolean
