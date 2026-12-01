@@ -1,6 +1,6 @@
 import type { Hand } from '../judge/types'
 import type { FreeTempoMeasure } from './freeTempo'
-import type { MeasureReport, RunSummary } from './summary'
+import { measureTone, type MeasureReport, type MeasureTone, type RunSummary } from './summary'
 
 export type WeakKind = 'stall' | 'wrong' | 'slow' | 'uneven' | 'timing'
 
@@ -70,6 +70,18 @@ function timingPart(m: MeasureReport): Part | null {
  * everywhere; free-tempo runs add stalls, slowing down, and uneven rhythm; wait-mode runs
  * add where the player hesitated; rhythm-mode runs add notes that missed the beat.
  */
+/** How each bar went in one run. A weak spot without wrong notes (a stall, slowing down) still shows as yellow. */
+export function runTones(summary: RunSummary): Map<number, MeasureTone> {
+  const stalls = new Map(summary.freeTempo?.perMeasure.map((item) => [item.measure, item.stalls]) ?? [])
+  const weak = new Set(findWeakSpots(summary).map((spot) => spot.measure))
+  return new Map(
+    summary.errorsPerMeasure.map((report) => {
+      const count = stalls.get(report.measure) ?? 0
+      return [report.measure, measureTone(report, weak.has(report.measure) ? Math.max(1, count) : count)]
+    }),
+  )
+}
+
 export function findWeakSpots(summary: RunSummary, limit = 5): WeakSpot[] {
   const tempo = summary.freeTempo ?? summary.flow
   const tempoBy = new Map(tempo?.perMeasure.map((item) => [item.measure, item]) ?? [])

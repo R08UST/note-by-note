@@ -1,6 +1,7 @@
 import type { Hand } from '../judge/types'
 import type { HandSelection } from '../modes/hands'
 import type { PracticeMode } from '../modes/practiceMode'
+import { phraseAround, phraseSpan } from '../modes/span'
 import { flaggedMeasures, reachedMeasure, troubleSpots, type WeakHistoryRun, type WeakKind } from './weakSpots'
 
 /**
@@ -253,11 +254,14 @@ function fixPlan(runs: readonly CoachRun[], start: number, end: number): Prescri
 /**
  * What to practise today, in order of need: a passage that keeps going wrong, a learned one
  * that slipped, one not played for days, the next unplayed passage, and finally the next
- * stage up (等我 → 自由拍 → 跟拍 → faster). Null before the piece has any saved run.
+ * stage up (等我 → 自由拍 → 跟拍 → faster). Passages cover whole phrases counted from `origin`,
+ * the first full bar. Null before the piece has any saved run.
  */
-export function planToday(runs: readonly CoachRun[], measures: readonly number[], now: number, oneHanded = false): Prescription | null {
+export function planToday(runs: readonly CoachRun[], measures: readonly number[], now: number, oneHanded = false, origin = measures[0]): Prescription | null {
   if (runs.length === 0 || measures.length === 0) return null
   const inPiece = new Set(measures)
+  const firstBar = measures[0]
+  const lastBar = measures[measures.length - 1]
   const trouble = troubleSpots(runs).filter((spot) => inPiece.has(spot.measure))
   if (trouble.length > 0) {
     const bad = new Set(trouble.map((spot) => spot.measure))
@@ -266,14 +270,17 @@ export function planToday(runs: readonly CoachRun[], measures: readonly number[]
     let start = focus
     while (bad.has(start - 1) && focus - start + 1 < BLOCK) start -= 1
     const { end } = stretch(measures, focus, (measure) => bad.has(measure), BLOCK - (focus - start))
-    return fixPlan(runs, start, end)
+    // The sentence names the bars that go wrong; the loop covers their phrases, so they are played in context.
+    return { ...fixPlan(runs, start, end), ...phraseAround(start, end, firstBar, lastBar, origin) }
   }
 
   const progress = measureProgress(runs, measures, now, oneHanded)
   const byMeasure = new Map(progress.map((item) => [item.measure, item]))
   const first = (test: (item: MeasureProgress) => boolean) => progress.find(test)?.measure
-  const block = (from: number, test: (item: MeasureProgress) => boolean, cap = BLOCK) =>
-    stretch(measures, from, (measure) => test(byMeasure.get(measure)!), cap)
+  const block = (from: number, test: (item: MeasureProgress) => boolean, cap = BLOCK) => {
+    const { start, end } = stretch(measures, from, (measure) => test(byMeasure.get(measure)!), cap)
+    return phraseSpan(start, end, firstBar, lastBar, origin)
+  }
 
   const slipped = first((item) => item.slipped)
   if (slipped != null) {

@@ -76,12 +76,12 @@ describe('lastSession', () => {
 describe('planToday', () => {
   it('sends a recurring left-hand wrong-note passage to 等我 with the left hand alone', () => {
     const runs = [1, 2, 3].map((i) => run(daysAgo(i), {}, [wrongL(4), wrongL(5)]))
-    expect(planToday(runs, bars, NOW)).toMatchObject({ start: 4, end: 5, hands: 'L', mode: 'wait', bpm: null })
+    expect(planToday(runs, bars, NOW)).toMatchObject({ start: 1, end: 8, hands: 'L', mode: 'wait', bpm: null, why: expect.stringContaining('第 4–5 小节') })
   })
 
   it('sends a timing problem to 跟拍 a little slower than it was played', () => {
     const runs = [1, 2].map((i) => run(daysAgo(i), { mode: 'rhythm', bpm: 80 }, [{ measure: 3, kind: 'timing', hand: null }]))
-    expect(planToday(runs, bars, NOW)).toMatchObject({ start: 3, end: 3, mode: 'rhythm', bpm: 68 })
+    expect(planToday(runs, bars, NOW)).toMatchObject({ start: 1, end: 4, mode: 'rhythm', bpm: 68 })
   })
 
   it('moves on through new bars, then up the stages, then faster', () => {

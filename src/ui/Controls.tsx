@@ -7,6 +7,8 @@ interface ControlsProps {
   hands: HandSelection
   mode: PracticeMode
   loop: boolean
+  /** A clean loop pass adds the next phrase. */
+  grow?: boolean
   status: RunStatus
   canStart: boolean
   onBpm: (bpm: number) => void
@@ -29,6 +31,7 @@ export function Controls({
   hands,
   mode,
   loop,
+  grow = false,
   status,
   canStart,
   onBpm,
@@ -60,7 +63,7 @@ export function Controls({
             key={item.id}
             type="button"
             aria-pressed={hands === item.id}
-            disabled={locked}
+            // Switching hands mid-run restarts the passage with the new hand, so it stays open.
             onClick={() => onHands(item.id)}
           >
             {item.label}
@@ -102,7 +105,7 @@ export function Controls({
           : mode === 'free'
             ? '自由拍：直接弹第一个音就开始，按自己的速度自由通奏，弹错或漏音不卡住，结束后自动算拍速、连贯度与节奏稳定性。'
             : '跟拍：点开始，先数一小节，再跟着节拍器弹。'}
-        {loop ? ' 走到结尾会再来一遍。' : ''}
+        {loop ? (grow ? ' 走到结尾再来一遍，弹干净了就往后接一句。' : ' 走到结尾会再来一遍。') : ''}
       </p>
     </div>
   )

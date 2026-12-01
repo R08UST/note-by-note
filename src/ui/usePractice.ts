@@ -52,6 +52,8 @@ interface PracticeOptions {
   loopLimit: number
   ramp: boolean
   onRamp: () => void
+  /** Asked after a clean loop pass: the longer span to loop next, or null to keep this one. */
+  onGrow?: () => BeatSpan | null
   keyboardEnabled: boolean
   listenKeyboard?: boolean
   /** Wait mode: a wrong pitch rewinds to the first note of the measure. */
@@ -88,6 +90,7 @@ export function usePractice({
   loopLimit,
   ramp,
   onRamp,
+  onGrow,
   keyboardEnabled,
   listenKeyboard = true,
   resetOnError = false,
@@ -149,10 +152,11 @@ export function usePractice({
     loopLimit,
     ramp,
     onRamp,
+    onGrow,
     resetOnError,
     honorMarks,
   })
-  optionsRef.current = { notes, pieceId, pieceTitle, bpm, hands, mode, latencyOffsetMs, timeSignature, timeSignatures, loop, span, loopLimit, ramp, onRamp, resetOnError, honorMarks }
+  optionsRef.current = { notes, pieceId, pieceTitle, bpm, hands, mode, latencyOffsetMs, timeSignature, timeSignatures, loop, span, loopLimit, ramp, onRamp, onGrow, resetOnError, honorMarks }
   const startRef = useRef<(keepPasses?: boolean) => Promise<void>>(async () => {})
   const launchRef = useRef<(keepPasses: boolean, seamless: boolean) => Promise<void>>(async () => {})
   const runIdRef = useRef(0)
@@ -278,7 +282,12 @@ export function usePractice({
       passesRef.current = nextPasses
       setPasses(nextPasses)
       setSummary(report)
-      if (options.ramp && report.hitRate >= 0.9) options.onRamp()
+      if (report.hitRate >= 0.9) {
+        if (options.ramp) options.onRamp()
+        // The next pass launches before React renders the longer span, so hand it over here.
+        const grown = options.onGrow?.()
+        if (grown) optionsRef.current = { ...optionsRef.current, span: grown }
+      }
       finishingRef.current = false
       void launchRef.current(true, true)
       return

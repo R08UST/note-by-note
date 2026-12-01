@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ScoreNote } from '../judge/types'
 import { summarize } from '../report/summary'
 import { WaitMode } from './waitMode'
-import { entryClock, firstOnsetInMeasure, neighborOnset, notesInBeats, notesInRange, onsets, rangeOriginBeat, shiftNotes } from './span'
+import { entryClock, firstFullBar, firstOnsetInMeasure, growPassage, neighborOnset, notesInBeats, notesInRange, onsets, phraseAround, phraseSpan, rangeOriginBeat, shiftNotes } from './span'
 
 function note(partial: Partial<ScoreNote> & Pick<ScoreNote, 'id' | 'pitch' | 'beat' | 'measure'>): ScoreNote {
   return { duration: 1, hand: 'R', ...partial }
@@ -84,5 +84,38 @@ describe('passages that open on a grace note', () => {
     expect(shifted.map((item) => item.anchorBeat)).toEqual([0, undefined])
     expect(shifted[0]?.beat).toBeCloseTo(-0.1)
     expect(shifted[1]?.beat).toBeCloseTo(0)
+  })
+})
+
+describe('phrases', () => {
+  it('widens bars to whole four-bar phrases, with a pickup bar in the first', () => {
+    expect(phraseSpan(6, 6, 1, 16)).toEqual({ start: 5, end: 8 })
+    expect(phraseSpan(2, 3, 0, 16, 1)).toEqual({ start: 0, end: 4 })
+    expect(phraseSpan(5, 5, 0, 16, 1)).toEqual({ start: 5, end: 8 })
+    // A file that numbers a full first bar 0 counts its phrases from 0.
+    expect(phraseSpan(4, 4, 0, 16)).toEqual({ start: 4, end: 7 })
+    expect(phraseSpan(14, 14, 1, 14)).toEqual({ start: 13, end: 14 })
+  })
+
+  it('tells a pickup from a full first bar by where the next bar starts', () => {
+    const at = (measure: number, beat: number) => ({ measure, beat, ids: [] })
+    expect(firstFullBar([at(0, 0), at(1, 1), at(1, 2)], 4)).toBe(1)
+    expect(firstFullBar([at(0, 0), at(1, 4)], 4)).toBe(0)
+    expect(firstFullBar([at(1, 0), at(2, 4)], 4)).toBe(1)
+  })
+
+  it('takes the neighbouring phrase when trouble sits on a phrase edge', () => {
+    expect(phraseAround(6, 6, 1, 16)).toEqual({ start: 5, end: 8 })
+    expect(phraseAround(5, 5, 1, 16)).toEqual({ start: 1, end: 8 })
+    expect(phraseAround(8, 8, 1, 16)).toEqual({ start: 5, end: 12 })
+    expect(phraseAround(1, 1, 1, 16)).toEqual({ start: 1, end: 4 })
+    expect(phraseAround(16, 16, 1, 16)).toEqual({ start: 13, end: 16 })
+  })
+
+  it('grows a clean loop by one phrase until the piece ends', () => {
+    expect(growPassage(5, 8, 1, 14)).toEqual({ start: 5, end: 12 })
+    expect(growPassage(5, 6, 1, 14)).toEqual({ start: 5, end: 8 })
+    expect(growPassage(5, 12, 1, 14)).toEqual({ start: 5, end: 14 })
+    expect(growPassage(5, 14, 1, 14)).toBeNull()
   })
 })

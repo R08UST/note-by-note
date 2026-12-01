@@ -10,7 +10,6 @@ import {
   planToday,
   STAGE_ZH,
   type CoachRun,
-  type MeasureProgress,
   type Prescription,
 } from '../report/coach'
 import { troubleSpots } from '../report/weakSpots'
@@ -24,26 +23,23 @@ interface CoachCardProps {
   /** Every measure number of the piece, in order. */
   measures: readonly number[]
   oneHanded: boolean
+  /** First full bar, where phrases are counted from. */
+  origin?: number
+  /** The report of the run just played is open and already lists its weak bars, so show only the plan. */
+  brief?: boolean
   onApply: (plan: Prescription) => void
   onPracticeAround: (measure: number) => void
 }
 
-function cellTitle(item: MeasureProgress): string {
-  const parts = [`第 ${item.measure} 小节：${STAGE_ZH[item.stage]}`]
-  if (item.slipped) parts.push('最近又出错')
-  if (item.due) parts.push(`${item.idleDays} 天没弹，该复习了`)
-  return `${parts.join('，')}。点一下循环这一段。`
-}
-
-/** The coach above the score: what happened last time, what to practise today, and how far each bar has come. */
-export function CoachCard({ runs, measures, oneHanded, onApply, onPracticeAround }: CoachCardProps) {
+/** The coach above the score: what happened last time and what to practise today. Each bar's stage is on the bar strip. */
+export function CoachCard({ runs, measures, oneHanded, origin, brief = false, onApply, onPracticeAround }: CoachCardProps) {
   // ponytail: read once per mount; a page left open past 4 am keeps yesterday's view until reopened.
   const [now] = useState(Date.now)
   if (runs.length === 0) return null
-  const recap = lastSession(runs, now)
-  const plan = planToday(runs, measures, now, oneHanded)
+  const recap = brief ? null : lastSession(runs, now)
+  const plan = planToday(runs, measures, now, oneHanded, origin)
+  const trouble = brief ? [] : troubleSpots(runs).filter((spot) => measures.includes(spot.measure))
   const progress = measureProgress(runs, measures, now, oneHanded)
-  const trouble = troubleSpots(runs).filter((spot) => measures.includes(spot.measure))
   const stageCounts = [4, 3, 2, 1, 0]
     .map((stage) => [stage, progress.filter((item) => item.stage === stage).length] as const)
     .filter(([, count]) => count > 0)
@@ -72,22 +68,12 @@ export function CoachCard({ runs, measures, oneHanded, onApply, onPracticeAround
           </button>
         </p>
       )}
-      <div className="coach-progress" aria-label="每小节进度">
-        {progress.map((item) => (
-          <button
-            key={item.measure}
-            type="button"
-            className={`stage-cell is-stage-${item.stage}${item.slipped ? ' is-slipped' : ''}${item.due ? ' is-due' : ''}`}
-            title={cellTitle(item)}
-            aria-label={cellTitle(item)}
-            onClick={() => onPracticeAround(item.measure)}
-          />
-        ))}
-      </div>
-      <p className="coach-legend">
-        {stageCounts.map(([stage, count]) => `${STAGE_ZH[stage]} ${count}`).join(' · ')}
-        {' 小节。认熟＝「等我」双手弹对，连贯＝「自由拍」弹对，合拍＝「跟拍」弹对。红框是又出错，虚框是该复习。'}
-      </p>
+      {!brief && (
+        <p className="coach-legend">
+          {stageCounts.map(([stage, count]) => `${STAGE_ZH[stage]} ${count}`).join(' · ')}
+          {' 小节。上面的小节条：认熟＝「等我」双手弹对，连贯＝「自由拍」弹对，合拍＝「跟拍」弹对，红框是又出错，虚框是该复习。点一下循环那一句，划过几个小节就循环那几小节。'}
+        </p>
+      )}
       {trouble.length > 0 && (
         <div className="trouble-bar" aria-label="常错的地方">
           <span>常错的地方</span>
@@ -96,7 +82,7 @@ export function CoachCard({ runs, measures, oneHanded, onApply, onPracticeAround
               key={spot.measure}
               type="button"
               className="button ghost"
-              title={`近 ${spot.played} 次里有 ${spot.flagged} 次在这里出问题。点一下就循环这一小节和前后各一小节。`}
+              title={`近 ${spot.played} 次里有 ${spot.flagged} 次在这里出问题。点一下就循环这一句。`}
               onClick={() => onPracticeAround(spot.measure)}
             >
               第 {spot.measure} 小节{spot.flagged > 1 ? ` ×${spot.flagged}` : ''}

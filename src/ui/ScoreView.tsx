@@ -34,6 +34,11 @@ interface ScoreViewProps {
   onError: (message: string) => void
   onMeasure?: (measure: number, shiftKey: boolean) => void
   onNote?: (noteId: string, shiftKey: boolean) => void
+  /**
+   * A drag across bars: a finger holds still on a bar first (otherwise it scrolls), a mouse
+   * just drags. Called while dragging with `done` false, and once more on release.
+   */
+  onMeasureRange?: (start: number, end: number, done: boolean) => void
   /** 1 fits the sheet to the frame width. Larger values zoom in from that fit. */
   zoom?: number
   /** Changes when the frame is resized by layout, such as entering focus mode. */
@@ -87,12 +92,15 @@ function placeCursorOnGrace(image: HTMLElement, gnote: GraphicalNote) {
   image.style.left = `${left + dx}px`
 }
 
+/** How long a finger holds a bar before dragging selects bars instead of scrolling. */
+const LONG_PRESS_MS = 350
+
 /** Keeps the cursor line clear of the sticky bars that cover the top of the frame. */
 function scrollFrame(cursor: HTMLElement) {
   scrollCursorIntoView(cursor)
 }
 
-export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, onNote, zoom = 1, layoutKey = 0, title = true, compact = false, onLinesHeight }: ScoreViewProps) {
+export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, onNote, onMeasureRange, zoom = 1, layoutKey = 0, title = true, compact = false, onLinesHeight }: ScoreViewProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const osmdRef = useRef<OpenSheetMusicDisplay | null>(null)
   const stepsRef = useRef<(number | null)[]>([])
@@ -111,6 +119,7 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
   const onErrorRef = useRef(onError)
   const onMeasureRef = useRef(onMeasure)
   const onNoteRef = useRef(onNote)
+  const onMeasureRangeRef = useRef(onMeasureRange)
   const spanRef = useRef(span)
   const beatRef = useRef<number | null>(null)
   const zoomRef = useRef(zoom)
@@ -128,6 +137,7 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
   onErrorRef.current = onError
   onMeasureRef.current = onMeasure
   onNoteRef.current = onNote
+  onMeasureRangeRef.current = onMeasureRange
   spanRef.current = span
 
   const markSpan = () => {
@@ -446,6 +456,104 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
     if (!readyRef.current) return
     wireRef.current()
   }, [zoom])
+
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    let from: number | null = null
+    let to = 0
+    let selecting = false
+    let timer = 0
+    let x0 = 0
+    let y0 = 0
+    let swallowClick = false
+    // By box, not by hit-testing: the blank paper between staff lines belongs to no SVG shape.
+    // A finger a little above or below a staff, or between the hands' staves, still counts.
+    const barAt = (x: number, y: number) => {
+      for (const group of host.querySelectorAll<SVGGraphicsElement>('[data-measure]')) {
+        const box = group.getBoundingClientRect()
+        if (x >= box.left && x <= box.right && y >= box.top - 24 && y <= box.bottom + 24) return Number(group.dataset.measure)
+      }
+      return null
+    }
+    const report = (done: boolean) => {
+      if (from != null) onMeasureRangeRef.current?.(Math.min(from, to), Math.max(from, to), done)
+    }
+    const cancel = () => {
+      window.clearTimeout(timer)
+      selecting = false
+      from = null
+      host.classList.remove('is-selecting')
+    }
+    const begin = (pointerId: number) => {
+      selecting = true
+      host.classList.add('is-selecting')
+      if (host.hasPointerCapture?.(pointerId) === false) host.setPointerCapture?.(pointerId)
+      navigator.vibrate?.(10)
+      report(false)
+    }
+    const down = (event: PointerEvent) => {
+      if (event.button > 0 || !onMeasureRangeRef.current) return
+      from = barAt(event.clientX, event.clientY)
+      if (from == null) return
+      to = from
+      x0 = event.clientX
+      y0 = event.clientY
+      const id = event.pointerId
+      if (event.pointerType !== 'mouse') timer = window.setTimeout(() => begin(id), LONG_PRESS_MS)
+    }
+    const move = (event: PointerEvent) => {
+      if (from == null) return
+      if (!selecting) {
+        if (Math.hypot(event.clientX - x0, event.clientY - y0) < 8) return
+        // A finger that moves before the hold is a scroll; a mouse that moves is a drag.
+        if (event.pointerType !== 'mouse') return cancel()
+        begin(event.pointerId)
+      }
+      const bar = barAt(event.clientX, event.clientY)
+      if (bar == null || bar === to) return
+      to = bar
+      report(false)
+    }
+    const up = () => {
+      if (selecting) {
+        report(true)
+        // The release would also click the bar under it, which moves the cursor there.
+        swallowClick = true
+        window.setTimeout(() => (swallowClick = false), 0)
+      }
+      cancel()
+    }
+    const click = (event: MouseEvent) => {
+      if (!swallowClick) return
+      event.stopPropagation()
+      event.preventDefault()
+    }
+    // Once selecting, a finger's drag must not scroll the frame.
+    const touchMove = (event: TouchEvent) => {
+      if (selecting) event.preventDefault()
+    }
+    const menu = (event: Event) => {
+      if (from != null) event.preventDefault()
+    }
+    host.addEventListener('pointerdown', down)
+    host.addEventListener('pointermove', move)
+    host.addEventListener('pointerup', up)
+    host.addEventListener('pointercancel', cancel)
+    host.addEventListener('click', click, true)
+    host.addEventListener('touchmove', touchMove, { passive: false })
+    host.addEventListener('contextmenu', menu)
+    return () => {
+      cancel()
+      host.removeEventListener('pointerdown', down)
+      host.removeEventListener('pointermove', move)
+      host.removeEventListener('pointerup', up)
+      host.removeEventListener('pointercancel', cancel)
+      host.removeEventListener('click', click, true)
+      host.removeEventListener('touchmove', touchMove)
+      host.removeEventListener('contextmenu', menu)
+    }
+  }, [])
 
   useEffect(() => {
     if (!readyRef.current) return

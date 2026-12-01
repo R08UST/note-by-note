@@ -105,6 +105,8 @@ export interface PracticeRangeRecord {
   end: number
   loops: number
   ramp: boolean
+  /** A clean loop pass adds the next phrase to the passage. Missing means on. */
+  grow?: boolean
   /** Onset the passage starts on. Missing on ranges saved before note-level selection. */
   startBeat?: number
   endBeat?: number

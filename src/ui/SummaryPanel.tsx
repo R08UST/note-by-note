@@ -1,4 +1,4 @@
-import { measureReach, measureTone, type RunSummary } from '../report/summary'
+import { measureReach, type RunSummary } from '../report/summary'
 import {
   findWeakSpots,
   improvedMeasures,
@@ -47,9 +47,7 @@ export function SummaryPanel({
       ? '—'
       : `${summary.meanOffsetMs > 0 ? '+' : ''}${Math.round(summary.meanOffsetMs)} ms`
   const free = summary.freeTempo
-  const stallsByMeasure = new Map(free?.perMeasure.map((item) => [item.measure, item.stalls]) ?? [])
   const weakSpots = findWeakSpots(summary)
-  const weakSet = new Set(weakSpots.map((spot) => spot.measure))
   const advice = weakSpotAdvice(summary, weakSpots)
   // Until this run is saved, the history does not include it yet.
   const runs = saved ? history : []
@@ -169,39 +167,14 @@ export function SummaryPanel({
         </div>
       )}
       {!collapsed && (
-        <>
-          <div className="heat-strip" aria-label="每小节结果">
-            {summary.errorsPerMeasure.map((measure) => {
-              const stalls = stallsByMeasure.get(measure.measure) ?? 0
-              const stallText = stalls > 0 ? `，卡顿 ${stalls} 处` : ''
-              const tone = measureTone(measure, weakSet.has(measure.measure) ? Math.max(1, stalls) : stalls)
-              const what = tone === 'unplayed' ? '没弹到' : `错 ${measure.errors}/${measure.expected}${stallText}`
-              return (
-                <button
-                  key={measure.measure}
-                  type="button"
-                  className={`heat-cell is-${tone}`}
-                  title={`第 ${measure.measure} 小节，${what}。点一下跳过去，按住 Shift 再点就循环这一段。`}
-                  aria-label={`第 ${measure.measure} 小节，${what}`}
-                  onClick={(event) => {
-                    if (event.shiftKey) onPracticeAround?.(measure.measure)
-                    else onJump?.(measure.measure)
-                  }}
-                />
-              )
-            })}
-          </div>
-          <p className="summary-note">
-            {free
-              ? '绿是干净流畅，黄是有少量错音、卡顿、放慢或节奏不均，红是错得多。'
-              : '绿是干净，黄是有少量错或停顿、没踩准拍，红是错得多。'}
-            {stoppedEarly ? '空框是没弹到的小节。' : ''}
-            {rewindsOnError && summary.wrongs > 0 ? '弹错会回到这一小节开头，那一小节已弹对的音重新计。' : ''}
-            点一下跳到该小节，按住 Shift 再点就循环前后一小节。
-            {free && free.stallMeasures.length > 0 ? ` 卡顿小节：第 ${free.stallMeasures.join('、')} 小节。` : ''}
-            {passes.length > 1 ? ` 共 ${passes.length} 遍：${passes.map((pass) => `${Math.round(pass.hitRate * 100)}%`).join('、')}。` : ''}
-          </p>
-        </>
+        <p className="summary-note">
+          {free
+            ? '乐谱上方小节条的下沿是这一遍：绿是干净流畅，黄是有少量错音、卡顿、放慢或节奏不均，红是错得多。'
+            : '乐谱上方小节条的下沿是这一遍：绿是干净，黄是有少量错或停顿、没踩准拍，红是错得多。'}
+          {rewindsOnError && summary.wrongs > 0 ? '弹错会回到这一小节开头，那一小节已弹对的音重新计。' : ''}
+          {free && free.stallMeasures.length > 0 ? ` 卡顿小节：第 ${free.stallMeasures.join('、')} 小节。` : ''}
+          {passes.length > 1 ? ` 共 ${passes.length} 遍：${passes.map((pass) => `${Math.round(pass.hitRate * 100)}%`).join('、')}。` : ''}
+        </p>
       )}
     </section>
   )
