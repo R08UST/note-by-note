@@ -97,15 +97,17 @@ describe('question bank', () => {
         expect(ids.has(item.id)).toBe(false)
         ids.add(item.id)
       }
+      // One expect per pair made this the slowest unit test; collect the clashes and check once.
+      const clashes: string[] = []
       for (let left = 0; left < keys.length; left += 1) {
         const a = keys[left]
         if (!a) continue
         for (let right = left + 1; right < keys.length; right += 1) {
           const b = keys[right]
-          if (!b) continue
-          expect(tooSimilar(a, b, rhythmOnly)).toBe(false)
+          if (b && tooSimilar(a, b, rhythmOnly)) clashes.push(`${bank.items[left].id} ~ ${bank.items[right].id}`)
         }
       }
+      expect(clashes, file).toEqual([])
       if (!rhythmOnly && !file.includes('-b.')) expect(bank.items.some((item) => item.origin)).toBe(true)
     }
   })
