@@ -1,6 +1,9 @@
 import Dexie, { type Table } from 'dexie'
+import type { Judgement, PlayedEvent, ScoreNote } from '../judge/types'
 import type { HandSelection } from '../modes/hands'
 import type { PracticeMode } from '../modes/practiceMode'
+import type { RunSummary } from '../report/summary'
+import type { SavedSpot, WeakSpot } from '../report/weakSpots'
 
 export interface SettingsRecord {
   id: 'app'
@@ -42,7 +45,7 @@ export interface RunRecord {
   hitRate: number
   meanOffsetMs: number | null
   mode: PracticeMode
-  errorsPerMeasure?: { measure: number; errors: number; expected: number }[]
+  errorsPerMeasure?: { measure: number; errors: number; expected: number; played?: number; left?: number; right?: number }[]
   /** Tempo the run was played at. Missing on runs saved before it was recorded. */
   bpm?: number
   hands?: HandSelection
@@ -54,6 +57,8 @@ export interface RunRecord {
   stability?: number | null
   /** Measures the report flagged as weak spots, so later runs can tell which keep coming back. */
   weakMeasures?: number[]
+  /** The same weak spots with what went wrong and in which hand. Missing on older runs. */
+  spots?: SavedSpot[]
 }
 
 export type UserLevel = '' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5'
@@ -119,6 +124,47 @@ export interface PitchStatRecord {
   reactionCount: number
 }
 
+/**
+ * One judged pass with everything needed to replay it through a newer judge: the notes it
+ * was judged against, the raw key events on the engine's clock, and the settings. Takes wait
+ * here until the server has them; the server, not this table, is where they are kept.
+ */
+export interface TakeRecord {
+  /** Shape of this record. Bump it when fields change meaning. */
+  v: 1
+  id: string
+  /** Random per browser, so one player's takes can be told from a friend's. */
+  device: string
+  name?: string
+  /** Git commit the page was built from, so results can be tied to an algorithm version. */
+  build: string
+  createdAt: number
+  pieceId: string
+  title?: string
+  mode: PracticeMode
+  bpm: number
+  hands: HandSelection
+  latencyOffsetMs: number
+  resetOnError: boolean
+  honorMarks: boolean
+  span: { startBeat: number; endBeat: number }
+  /** Score beat the shifted notes count from. */
+  originBeat: number
+  countInBeats: number
+  windows: { earlyMs: number; lateMs: number; perfectMs: number }
+  /** 'loop' is one pass of a loop that went on to the next pass. */
+  end: 'done' | 'stop' | 'loop'
+  /** Pass number within a loop session, from 0. */
+  pass: number
+  notes: ScoreNote[]
+  /** Key presses and releases while the take ran, including the count-in. */
+  events: PlayedEvent[]
+  judgements: Judgement[]
+  /** What the player was shown, so advice can later be checked against what came next. */
+  summary: RunSummary
+  weakSpots: WeakSpot[]
+}
+
 class PracticeDB extends Dexie {
   settings!: Table<SettingsRecord, string>
   runs!: Table<RunRecord, number>
@@ -127,6 +173,7 @@ class PracticeDB extends Dexie {
   pitchStats!: Table<PitchStatRecord, number>
   ranges!: Table<PracticeRangeRecord, string>
   bankMarks!: Table<BankMarkRecord, string>
+  outbox!: Table<TakeRecord, string>
 
   constructor() {
     super('note-by-note')
@@ -146,6 +193,9 @@ class PracticeDB extends Dexie {
     })
     this.version(5).stores({
       bankMarks: 'id',
+    })
+    this.version(6).stores({
+      outbox: 'id',
     })
   }
 }

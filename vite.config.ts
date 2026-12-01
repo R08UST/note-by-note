@@ -1,6 +1,18 @@
 import react from '@vitejs/plugin-react'
+import { execSync } from 'node:child_process'
 import type { Connect } from 'vite'
 import { defineConfig, type Plugin } from 'vite'
+
+/** Commit the page is built from, with a + when the tree had uncommitted changes. Uploaded takes carry it. */
+function buildId(): string {
+  try {
+    const head = execSync('git rev-parse --short HEAD').toString().trim()
+    const dirty = execSync('git status --porcelain --untracked-files=no').toString().trim() !== ''
+    return dirty ? `${head}+` : head
+  } catch {
+    return 'unknown'
+  }
+}
 
 function immutableSamples(): Plugin {
   const apply: Connect.NextHandleFunction = (request, response, next) => {
@@ -23,6 +35,9 @@ function immutableSamples(): Plugin {
 // Relative base so the built site works from a subfolder (npx serve, GitHub pages path, etc.).
 export default defineConfig({
   base: './',
+  define: {
+    'import.meta.env.VITE_BUILD': JSON.stringify(buildId()),
+  },
   plugins: [react(), immutableSamples()],
   optimizeDeps: {
     exclude: ['homr-web', 'onnxruntime-web'],

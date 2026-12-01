@@ -4,7 +4,9 @@ import { KEY_BINDINGS } from '../midi/keyboardMap'
 import { ALL_INPUTS, attachInput, enableMidi, listInputs, midiGranted, midiSupported, rescanMidi, watchInputs, type MidiPortInfo } from '../midi/webmidi'
 import { firstOnset, selectHands, type HandSelection } from '../modes/hands'
 import type { PracticeMode } from '../modes/practiceMode'
-import { troubleSpots } from '../report/weakSpots'
+import { dailyTotals, type Prescription } from '../report/coach'
+import { CoachCard } from './CoachCard'
+import { flushOutbox, keepStorage, playerName, setPlayerName } from '../storage/upload'
 import { firstOnsetInMeasure, lastOnsetInMeasure, neighborOnset, notesInBeats, onsets, type Onset } from '../modes/span'
 import { filterCatalog, type CatalogFile, type CatalogPiece, type CatalogQuery, nowPlayingLine, quickPicks } from '../score/catalog'
 import { parseMusicXml, type ParsedScore } from '../score/parseMusicXml'
@@ -233,6 +235,12 @@ export function PracticeApp() {
       .catch(() => setCatalog([]))
       .finally(() => setCatalogReady(true))
   }, [tab, piece, pickerOpen, lastLibraryId, catalogReady])
+
+  useEffect(() => {
+    // Takes that could not be sent last time go out now.
+    keepStorage()
+    void flushOutbox()
+  }, [])
 
   useEffect(() => {
     if (tab !== 'history' && tab !== 'practice' && tab !== 'train') return
@@ -601,7 +609,23 @@ export function PracticeApp() {
   const groups = onsets(active)
   const counts = countHands(notes)
   const runningNow = practice.status === 'playing' || practice.status === 'countin'
-  const trouble = troubleSpots(practice.history).filter((spot) => spot.measure <= lastMeasure)
+  const pieceMeasures = [...new Set(notes.map((note) => note.measure))].sort((a, b) => a - b)
+  /** Set up what the coach prescribes: passage, mode, hand and tempo, looping, without starting. */
+  const applyPlan = (plan: Prescription) => {
+    setMode(plan.mode)
+    setHands(plan.hands)
+    if (plan.bpm != null) setBpm(plan.bpm)
+    // The passage is read from the hand that will play it, so a left-hand plan starts on a left-hand note.
+    const planGroups = onsets(selectHands(judgedNotes, plan.hands))
+    const from = firstOnsetInMeasure(planGroups, plan.start)
+    const to = lastOnsetInMeasure(planGroups, plan.end)
+    setRangeStart(plan.start)
+    setRangeEnd(plan.end)
+    if (from) setCursorBeat(from.beat)
+    if (to) setEndBeat(to.beat)
+    setLoop(true)
+    if (from) jumpTo(from.beat, to?.beat ?? endBeat)
+  }
   /** Loop the measure with one bar on each side and start (or move the running loop there). */
   const practiceAround = (measure: number) => {
     const start = Math.max(1, measure - 1)
@@ -1022,21 +1046,14 @@ export function PracticeApp() {
                       </button>
                     </div>
                   </div>
-                  {trouble.length > 0 && !runningNow && (
-                    <div className="trouble-bar" aria-label="常错的地方">
-                      <span>常错的地方</span>
-                      {trouble.map((spot) => (
-                        <button
-                          key={spot.measure}
-                          type="button"
-                          className="button ghost"
-                          title={`近 ${spot.played} 次里有 ${spot.flagged} 次在这里出问题。点一下就循环这一小节和前后各一小节。`}
-                          onClick={() => practiceAround(spot.measure)}
-                        >
-                          第 {spot.measure} 小节{spot.flagged > 1 ? ` ×${spot.flagged}` : ''}
-                        </button>
-                      ))}
-                    </div>
+                  {!runningNow && (
+                    <CoachCard
+                      runs={practice.history}
+                      measures={pieceMeasures}
+                      oneHanded={counts.L === 0 || counts.R === 0}
+                      onApply={applyPlan}
+                      onPracticeAround={practiceAround}
+                    />
                   )}
                   {parsed.score && (
                     <Suspense fallback={<div className="score-skeleton" aria-label="正在打开乐谱" />}>
@@ -1362,6 +1379,18 @@ export function PracticeApp() {
               }}
             />
           </label>
+          <h3>练习数据</h3>
+          <label className="field latency">
+            <span>你的名字（可不填）</span>
+            <input
+              type="text"
+              maxLength={40}
+              defaultValue={playerName()}
+              placeholder="比如：小明"
+              onChange={(event) => setPlayerName(event.target.value)}
+            />
+          </label>
+          <p className="device-note">每弹完一遍，按键和判定结果会上传到本站服务器，只用来改进判定和练习建议。不收集其他个人信息。填了名字，方便区分是谁弹的。</p>
           <details className="settings-more">
             <summary>电脑键盘对应哪些音</summary>
           <div className="key-map">
@@ -1412,6 +1441,31 @@ function HistoryPanel({ runs, trainRuns, canOpen, onOpen }: { runs: RunRecord[];
     <section className="panel">
       <h2>记录</h2>
       {trainRuns.length > 0 && <TrainHistory runs={trainRuns} />}
+      {runs.length > 0 && (
+        <table className="runs">
+          <caption>每天练习（凌晨 4 点前算前一天）</caption>
+          <thead>
+            <tr>
+              <th>日期</th>
+              <th>遍数</th>
+              <th>曲子</th>
+              <th>平均命中</th>
+              <th>最好</th>
+            </tr>
+          </thead>
+          <tbody>
+            {dailyTotals(runs).map((day) => (
+              <tr key={day.day}>
+                <td>{day.date}</td>
+                <td>{day.takes}</td>
+                <td>{day.pieces}</td>
+                <td>{Math.round(day.mean * 100)}%</td>
+                <td>{Math.round(day.best * 100)}%</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       {runs.length > 0 && (
         <table className="runs">
           <thead>

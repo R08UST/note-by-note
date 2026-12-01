@@ -146,22 +146,48 @@ export function weakSpotAdvice(summary: RunSummary, spots: readonly WeakSpot[]):
   return tips
 }
 
+/** A weak spot as a saved run keeps it. */
+export interface SavedSpot {
+  measure: number
+  kind: WeakKind
+  hand: Hand | null
+}
+
 /** What the history panel needs from a saved run. */
 export interface WeakHistoryRun {
+  /** Weak spots with their kind and hand. Runs saved before it fall back to `weakMeasures`. */
+  spots?: SavedSpot[]
   /** Measures flagged as weak spots. Older runs fall back to measures with errors. */
   weakMeasures?: number[]
-  errorsPerMeasure?: { measure: number; errors: number }[]
+  errorsPerMeasure?: { measure: number; errors: number; played?: number }[]
   measures?: { start: number; end: number }
 }
 
-function flagged(run: WeakHistoryRun): number[] {
-  return run.weakMeasures ?? run.errorsPerMeasure?.filter((item) => item.errors > 0).map((item) => item.measure) ?? []
+export function flaggedMeasures(run: WeakHistoryRun): number[] {
+  return (
+    run.spots?.map((spot) => spot.measure) ??
+    run.weakMeasures ??
+    run.errorsPerMeasure?.filter((item) => item.errors > 0).map((item) => item.measure) ??
+    []
+  )
 }
 
-function covers(run: WeakHistoryRun, measure: number): boolean {
+/**
+ * Whether the run actually reached the measure. A run stopped in bar 5 still spans the whole
+ * passage, so the per-bar count of judged notes decides when the run recorded it.
+ */
+export function reachedMeasure(run: WeakHistoryRun, measure: number): boolean {
+  const rows = run.errorsPerMeasure
+  if (rows?.some((row) => row.played !== undefined)) {
+    const row = rows.find((item) => item.measure === measure)
+    return row !== undefined && ((row.played ?? 0) > 0 || row.errors > 0)
+  }
   if (run.measures) return measure >= run.measures.start && measure <= run.measures.end
-  return run.errorsPerMeasure?.some((item) => item.measure === measure) ?? false
+  return rows?.some((item) => item.measure === measure) ?? false
 }
+
+const flagged = flaggedMeasures
+const covers = reachedMeasure
 
 export interface MeasureHistory {
   /** Runs among the recent ones that flagged this measure. */

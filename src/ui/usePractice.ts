@@ -12,7 +12,8 @@ import { analyzeFreeTempo, estimateRecentBpm } from '../report/freeTempo'
 import { summarize, type RunSummary } from '../report/summary'
 import type { TimeSignature, TimeSignatureChange } from '../score/parseMusicXml'
 import { quarterBeatsPerMeasureAt } from '../score/parseMusicXml'
-import { recentRuns, saveRun, type RunRecord } from '../storage/db'
+import { recentRuns, saveRun, type RunRecord, type TakeRecord } from '../storage/db'
+import { sendTake } from '../storage/upload'
 import { findWeakSpots } from '../report/weakSpots'
 
 /**
@@ -109,6 +110,10 @@ export function usePractice({
   const statusRef = useRef<RunStatus>('idle')
   const engineRef = useRef<Engine | null>(null)
   const judgementsRef = useRef<Judgement[]>([])
+  /** Raw key events of the running take, on the engine's clock. */
+  const eventsRef = useRef<PlayedEvent[]>([])
+  /** Settings of the running take, fixed when it launched. */
+  const takeRef = useRef<Omit<TakeRecord, 'v' | 'id' | 'device' | 'name' | 'build' | 'createdAt' | 'end' | 'pass' | 'events' | 'judgements' | 'summary' | 'weakSpots'> | null>(null)
   const finishingRef = useRef(false)
   const rafRef = useRef(0)
   const accompanyStop = useRef<(() => void) | null>(null)
@@ -255,6 +260,19 @@ export function usePractice({
       reason === 'done' &&
       options.loop &&
       (options.loopLimit === 0 || passesRef.current.length + 1 < options.loopLimit)
+    const weak = findWeakSpots(report, 8)
+    if (takeRef.current && judgementsRef.current.length > 0) {
+      void sendTake({
+        ...takeRef.current,
+        createdAt: Date.now(),
+        end: continuing ? 'loop' : reason,
+        pass: passesRef.current.length,
+        events: eventsRef.current,
+        judgements: judgementsRef.current,
+        summary: report,
+        weakSpots: weak,
+      })
+    }
     if (continuing) {
       const nextPasses = [...passesRef.current, report]
       passesRef.current = nextPasses
@@ -294,7 +312,8 @@ export function usePractice({
           fluency: report.freeTempo.fluency,
           stability: report.freeTempo.stability,
         }),
-        weakMeasures: findWeakSpots(report, 8).map((spot) => spot.measure),
+        weakMeasures: weak.map((spot) => spot.measure),
+        spots: weak.map(({ measure, kind, hand }) => ({ measure, kind, hand })),
       }
       savedAtRef.current = record.createdAt
       savedPieceRef.current = record.pieceId
@@ -357,13 +376,16 @@ export function usePractice({
       })
       return
     }
-    if (event.type !== 'on' || statusRef.current !== 'playing') return
-    const engine = engineRef.current
-    if (!engine) return
+    if (statusRef.current !== 'playing' && statusRef.current !== 'countin') return
     const timeMs =
       runRef.current.mode === 'rhythm'
         ? scoreNow(event.timeMs)
         : event.timeMs
+    // Releases and count-in keys are kept for analysis even though the judge ignores them.
+    eventsRef.current.push({ ...event, timeMs })
+    if (event.type !== 'on' || statusRef.current !== 'playing') return
+    const engine = engineRef.current
+    if (!engine) return
     if (runRef.current.mode === 'rhythm' && timeMs < 0) return
     const produced = engine.push({ ...event, timeMs })
     rememberRef.current(produced)
@@ -474,6 +496,7 @@ export function usePractice({
     flashTimers.current = []
     setFlashes({})
     judgementsRef.current = []
+    eventsRef.current = []
     setJudgements([])
     if (!seamless) setSummary(null)
     setLast(null)
@@ -504,6 +527,21 @@ export function usePractice({
               lateMs: windows.lateMs,
             })
     engineRef.current = engine
+    takeRef.current = {
+      pieceId: options.pieceId,
+      title: options.pieceTitle,
+      mode: options.mode,
+      bpm: options.bpm,
+      hands: options.hands,
+      latencyOffsetMs: options.latencyOffsetMs,
+      resetOnError: Boolean(options.resetOnError),
+      honorMarks: Boolean(options.honorMarks),
+      span: { startBeat: options.span.startBeat, endBeat: options.span.endBeat },
+      originBeat: clock.downbeat,
+      countInBeats,
+      windows,
+      notes: active,
+    }
     scoreRef.current?.prepare(options.hands, runRef.current.entryBeat)
     setCurrent(engine.currentNotes())
 
