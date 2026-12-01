@@ -161,6 +161,13 @@ describe('parseMusicXml', () => {
     expect(parsed.notes[0].duration).toBeCloseTo(1)
   })
 
+  it('keeps a pickup short when the file does not mark it implicit, as OSMD does', () => {
+    const div = `<attributes><divisions>2</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>`
+    const quarter = `<note><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration><type>quarter</type></note>`
+    const parsed = parseMusicXml(score(measure(1, div + quarter) + measure(2, quarter)))
+    expect(parsed.notes.map((note) => note.beat)).toEqual([0, 1])
+  })
+
   it('parses the bundled pieces', () => {
     const twinkle = parseMusicXml(BUNDLED_PIECES[0].xml)
     expect(twinkle.notes[0]).toMatchObject({ pitch: 60, hand: 'R', beat: 0, measure: 1 })
@@ -228,7 +235,7 @@ describe('printed expression', () => {
 
   it('closes a hairpin that never stopped at the end of the piece', () => {
     const parsed = parseMusicXml(
-      score(measure(1, attributes + direction('<wedge type="diminuendo"/>') + pitched('C', 4, 1))),
+      score(measure(1, attributes + direction('<wedge type="diminuendo"/>') + pitched('C', 4, 4))),
     )
     expect(parsed.wedges[0]).toMatchObject({ startBeat: 0, endBeat: 4, direction: 'diminuendo' })
   })
@@ -259,7 +266,7 @@ describe('printed expression', () => {
             direction('<pedal type="start"/>') +
             pitched('C', 3, 1) +
             direction('<pedal type="change"/>') +
-            pitched('D', 3, 1),
+            pitched('D', 3, 3),
         ),
       ),
     )
@@ -283,7 +290,8 @@ describe('printed expression', () => {
             direction('<pedal type="start"/>') +
             pitched('E', 3, 1) +
             '<backup><duration>2</duration></backup>' +
-            direction('<pedal type="stop"/>'),
+            direction('<pedal type="stop"/>') +
+            '<note><rest/><duration>3</duration><type>half</type><voice>2</voice></note>',
         ),
       ),
     )
@@ -554,7 +562,7 @@ describe('printed expression', () => {
   it('gives a trill the length of the wavy line that continues it', () => {
     const line = (type: string) => `<wavy-line type="${type}" number="1"/>`
     const trill = (extra: string) =>
-      `<note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><type>half</type>` +
+      `<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><type>whole</type>` +
       `<notations><ornaments><trill-mark/>${extra}</ornaments></notations></note>`
     const parsed = parseMusicXml(
       score(
@@ -580,7 +588,7 @@ describe('printed expression', () => {
     const twoFour = `<attributes><time><beats>2</beats><beat-type>4</beat-type></time></attributes>`
     const threeFour = `<attributes><time><beats>3</beats><beat-type>4</beat-type></time></attributes>`
     const parsed = parseMusicXml(
-      score(measure(1, attributes + pitched('C', 4, 1)) + measure(2, pitched('D', 4, 1)) + measure(3, twoFour + pitched('E', 4, 1)) + measure(4, pitched('F', 4, 1)) + measure(5, threeFour + pitched('G', 4, 1))),
+      score(measure(1, attributes + pitched('C', 4, 4)) + measure(2, pitched('D', 4, 4)) + measure(3, twoFour + pitched('E', 4, 2)) + measure(4, pitched('F', 4, 2)) + measure(5, threeFour + pitched('G', 4, 3))),
     )
     expect(parsed.timeSignature).toEqual({ beats: 4, beatType: 4 })
     expect(parsed.timeSignatures).toEqual([

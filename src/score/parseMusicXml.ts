@@ -523,7 +523,6 @@ interface MeasureShape {
   contentEnd: number
   /** Signature length of the bar, in quarter-note beats. */
   signatureBeats: number
-  implicit: boolean
 }
 
 /**
@@ -572,7 +571,6 @@ function measureShapes(part: Element): MeasureShape[] {
     return {
       contentEnd,
       signatureBeats: signature.beats * (4 / signature.beatType),
-      implicit: measure.getAttribute('implicit') === 'yes',
     }
   })
 }
@@ -619,8 +617,9 @@ export function parseMusicXml(xml: string): ParsedScore {
   const parts = [...root.children].filter((element) => element.localName === 'part')
   const shapesByPart = parts.map((part) => measureShapes(part))
 
-  // Shared bar starts: each bar is as long as the longest part's bar, and a bar
-  // any part marks implicit is treated as a pickup (its written content only).
+  // Shared bar starts: each bar is as long as the longest part's written content,
+  // which is how OSMD times it. A pickup or a bar split at a repeat is short even
+  // when the file does not mark it implicit, and padding it would play silence.
   const barCount = shapesByPart.reduce((max, list) => Math.max(max, list.length), 0)
   const barLengths: number[] = []
   const sharedStarts: number[] = []
@@ -968,19 +967,17 @@ function assignArpeggios(
   }
 }
 
-/** Length of the shared bar `index`, in quarter-note beats. */
+/** Length of the shared bar `index`, in quarter-note beats. Only a bar with nothing written in it falls back to its signature. */
 function barLength(shapesByPart: MeasureShape[][], index: number): number {
   let content = 0
   let signature = 0
-  let implicit = false
   for (const list of shapesByPart) {
     const shape = list[index]
     if (!shape) continue
     content = Math.max(content, shape.contentEnd)
     signature = Math.max(signature, shape.signatureBeats)
-    implicit = implicit || shape.implicit
   }
-  return implicit ? content : Math.max(content, signature)
+  return content > 0 ? content : signature
 }
 
 export function quarterBeatsPerMeasure(time: TimeSignature): number {
