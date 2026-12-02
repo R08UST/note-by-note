@@ -85,7 +85,7 @@ export function Controls({
         type="button"
         className={loop ? 'button loop is-on' : 'button loop'}
         aria-pressed={loop}
-        disabled={locked}
+        // Turning the loop off mid-run lets the pass finish and stop there.
         onClick={() => onLoop(!loop)}
       >
         循环

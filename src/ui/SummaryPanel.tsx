@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { measureReach, type RunSummary } from '../report/summary'
 import {
   findWeakSpots,
@@ -21,6 +22,8 @@ interface SummaryPanelProps {
   rewindsOnError?: boolean
   /** Recent saved runs of this piece, newest first, starting with this one once it is saved. */
   history?: readonly WeakHistoryRun[]
+  /** The bar strip, shown under the weak bars. */
+  children?: ReactNode
 }
 
 function formatDrift(driftBpm: number | null): string | null {
@@ -40,6 +43,7 @@ export function SummaryPanel({
   onUseTempo,
   rewindsOnError = false,
   history = [],
+  children,
 }: SummaryPanelProps) {
   const percent = Math.round(summary.hitRate * 100)
   const mean =
@@ -166,11 +170,12 @@ export function SummaryPanel({
           )}
         </div>
       )}
+      {!collapsed && children}
       {!collapsed && (
         <p className="summary-note">
           {free
-            ? '乐谱上方小节条的下沿是这一遍：绿是干净流畅，黄是有少量错音、卡顿、放慢或节奏不均，红是错得多。'
-            : '乐谱上方小节条的下沿是这一遍：绿是干净，黄是有少量错或停顿、没踩准拍，红是错得多。'}
+            ? '小节条的下沿是这一遍：绿是干净流畅，黄是有少量错音、卡顿、放慢或节奏不均，红是错得多。点一下循环那一句，划过几个小节就循环那几小节。'
+            : '小节条的下沿是这一遍：绿是干净，黄是有少量错或停顿、没踩准拍，红是错得多。点一下循环那一句，划过几个小节就循环那几小节。'}
           {rewindsOnError && summary.wrongs > 0 ? '弹错会回到这一小节开头，那一小节已弹对的音重新计。' : ''}
           {free && free.stallMeasures.length > 0 ? ` 卡顿小节：第 ${free.stallMeasures.join('、')} 小节。` : ''}
           {passes.length > 1 ? ` 共 ${passes.length} 遍：${passes.map((pass) => `${Math.round(pass.hitRate * 100)}%`).join('、')}。` : ''}

@@ -71,7 +71,7 @@ export function CoachCard({ runs, measures, oneHanded, origin, brief = false, on
       {!brief && (
         <p className="coach-legend">
           {stageCounts.map(([stage, count]) => `${STAGE_ZH[stage]} ${count}`).join(' · ')}
-          {' 小节。上面的小节条：认熟＝「等我」双手弹对，连贯＝「自由拍」弹对，合拍＝「跟拍」弹对，红框是又出错，虚框是该复习。点一下循环那一句，划过几个小节就循环那几小节。'}
+          {' 小节。认熟＝「等我」双手弹对，连贯＝「自由拍」弹对，合拍＝「跟拍」弹对。弹完一遍，成绩里的小节条按这个上色，红框是又出错，虚框是该复习。在谱上按住一个小节再拖，就循环拖过的小节。'}
         </p>
       )}
       {trouble.length > 0 && (

@@ -5,7 +5,7 @@ import type { HandSelection } from '../modes/hands'
 import { cursorIndexForBeat, foldRepeats } from '../score/cursorBeat'
 import { mapNotesToHeads, UNDRAWN_MEASURE } from '../score/mapNotes'
 import { markNotes } from '../modes/marks'
-import { collectHeads } from '../score/osmdHeads'
+import { collectHeads, measureNumbering, type OsmdMeasure } from '../score/osmdHeads'
 import { normalizeForOsmd } from '../score/mxl'
 import { pinLineToTop, scrollCursorIntoView, systemBoxes, twoLineHeight } from './scoreScroll'
 
@@ -153,6 +153,32 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
         Math.max(entry.beat, anchor) >= low - 1e-3 &&
         Math.min(entry.beat, anchor) <= high + 1e-3
       for (const gnote of entry.gnotes) noteElement(gnote)?.classList.toggle('is-practice-note', on)
+    }
+    markBars(low, high)
+  }
+
+  /** Shade the bars of a passage, so a selection shows where it reaches. The whole piece is left plain. */
+  const markBars = (low: number | null, high: number | null) => {
+    const host = hostRef.current
+    if (!host) return
+    for (const old of host.querySelectorAll('.bar-mark')) old.remove()
+    if (low == null || high == null) return
+    const inside = notesRef.current.filter((note) => note.beat >= low - 1e-3 && note.beat <= high + 1e-3)
+    if (inside.length === 0 || inside.length === notesRef.current.length) return
+    const from = Math.min(...inside.map((note) => note.measure))
+    const to = Math.max(...inside.map((note) => note.measure))
+    for (const group of host.querySelectorAll<SVGGraphicsElement>('[data-measure]')) {
+      const number = Number(group.dataset.measure)
+      if (number < from || number > to || typeof group.getBBox !== 'function') continue
+      const box = group.getBBox()
+      const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
+      rect.setAttribute('class', 'bar-mark')
+      rect.setAttribute('x', String(box.x))
+      rect.setAttribute('y', String(box.y - 4))
+      rect.setAttribute('width', String(box.width))
+      rect.setAttribute('height', String(box.height + 8))
+      // First child, so it sits behind the notes.
+      group.insertBefore(rect, group.firstChild)
     }
   }
 
@@ -374,11 +400,14 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
             }
           }
           const measures = osmd.GraphicSheet?.MeasureList ?? []
+          // Numbered as the parser numbers bars, so a tapped bar is the bar the notes say.
+          const numberOf = measureNumbering((osmd.Sheet?.SourceMeasures ?? []) as unknown as OsmdMeasure[])
           for (const line of measures) {
             for (const measure of line ?? []) {
-              const number = measure?.MeasureNumber
+              const source = measure?.parentSourceMeasure as unknown as OsmdMeasure | undefined
               const svg = measure?.getSVGGElement?.()
-              if (!svg || number == null || number < 1) continue
+              if (!svg || !source) continue
+              const number = numberOf(source)
               svg.dataset.measure = String(number)
               svg.style.cursor = 'pointer'
               svg.addEventListener('click', (event) => {

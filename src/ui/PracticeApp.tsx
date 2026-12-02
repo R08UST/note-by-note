@@ -4,7 +4,7 @@ import { KEY_BINDINGS } from '../midi/keyboardMap'
 import { ALL_INPUTS, attachInput, enableMidi, listInputs, midiGranted, midiSupported, rescanMidi, watchInputs, type MidiPortInfo } from '../midi/webmidi'
 import { firstOnset, selectHands, type HandSelection } from '../modes/hands'
 import type { PracticeMode } from '../modes/practiceMode'
-import { dailyTotals, measureProgress, type Prescription } from '../report/coach'
+import { barsText, dailyTotals, measureProgress, type Prescription } from '../report/coach'
 import { runTones } from '../report/weakSpots'
 import { BarStrip } from './BarStrip'
 import { CoachCard } from './CoachCard'
@@ -670,6 +670,20 @@ export function PracticeApp() {
   /** One bar picked means its phrase; several mean exactly those bars. */
   const pickBars = (start: number, end: number) => (start === end ? practiceAround(start) : loopBars(start, end))
   const phraseOrigin = firstFullBar(onsets(notes), quarterBeatsPerMeasureAt(parsed.score?.timeSignatures ?? [], 0, parsed.score?.timeSignature ?? { beats: 4, beatType: 4 }))
+  /** Shows what is looping; a tap stops repeating and puts the whole piece back. */
+  const loopChip = loop ? (
+    <button
+      type="button"
+      className="button ghost loop-chip"
+      title="不再循环，练习范围回到整首"
+      onClick={() => {
+        setLoop(false)
+        setBars(firstMeasure, lastMeasure)
+      }}
+    >
+      循环 {rangeStart <= firstMeasure && rangeEnd >= lastMeasure ? '整首' : barsText(rangeStart, rangeEnd)} ✕
+    </button>
+  ) : null
   const reportSummary = practice.summary && (practice.passes.length > 1 ? (practice.passes[practice.passes.length - 1] ?? practice.summary) : practice.summary)
   const oneHanded = counts.L === 0 || counts.R === 0
   const barProgress = useMemo(
@@ -926,6 +940,7 @@ export function PracticeApp() {
                     }}
                     onStop={practice.stop}
                   />
+                  {loopChip}
                   <span className="toolbar-sep" aria-hidden="true" />
                   <ListenBar
                     toolbar
@@ -1057,7 +1072,16 @@ export function PracticeApp() {
                       if (runningNow) void practice.seek({ startBeat: target.beat, endBeat: Math.max(endBeat, target.beat) })
                     }}
                     onPracticeAround={practiceAround}
-                  />
+                  >
+                    <BarStrip
+                      measures={pieceMeasures}
+                      progress={barProgress}
+                      tones={barTones}
+                      origin={phraseOrigin}
+                      range={{ start: rangeStart, end: rangeEnd }}
+                      onPick={pickBars}
+                    />
+                  </SummaryPanel>
                 )}
                 <section className="score-frame" aria-label="乐谱">
                   {scoreState === 'loading' && <p className="score-status">正在打开乐谱…</p>}
@@ -1088,15 +1112,6 @@ export function PracticeApp() {
                         导出 PDF
                       </button>
                     </div>
-                    {/* Pinned with the header, so another passage is one tap away while playing or scrolled down. */}
-                    <BarStrip
-                      measures={pieceMeasures}
-                      progress={barProgress}
-                      tones={barTones}
-                      origin={phraseOrigin}
-                      range={{ start: rangeStart, end: rangeEnd }}
-                      onPick={pickBars}
-                    />
                   </div>
                   {!runningNow && (
                     <CoachCard
@@ -1221,6 +1236,7 @@ export function PracticeApp() {
                   >
                     {practice.status === 'playing' || practice.status === 'countin' ? '停止' : '开始'}
                   </button>
+                  {loopChip}
                   {/* Switching hands takes effect mid-run, so focus keeps it at hand. */}
                   <div className="segmented" role="group" aria-label="哪只手">
                     {([['L', '左手'], ['R', '右手'], ['both', '双手']] as const).map(([id, label]) => (

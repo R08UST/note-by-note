@@ -308,7 +308,7 @@ input[type="range"] {
 /* One cell per bar, pinned above the score: fill is how far the bar has come, the bottom
    edge how it went this time, the top edge the loop. Wide enough for a finger, and a
    swipe across it must select bars rather than scroll the page. */
-.bar-strip { position: relative; display: flex; flex-wrap: wrap; flex-basis: 100%; gap: 3px; padding: 4px 0 6px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.bar-strip { position: relative; display: flex; flex-wrap: wrap; grid-column: 1 / -1; gap: 3px; padding: 4px 0 6px; touch-action: none; user-select: none; -webkit-user-select: none; }
 .bar-cell {
   --range: transparent;
   --tone: transparent;
@@ -340,6 +340,11 @@ input[type="range"] {
 /* A finger holding a bar selects bars; the sheet must not pop up a text or image menu. */
 .score-host { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
 .score-host.is-selecting { cursor: col-resize; }
+/* The bars of a passage shaded behind the notes; darker while a finger is still selecting. */
+.score-host .bar-mark { fill: rgba(227, 155, 59, 0.16); }
+.score-host.is-selecting .bar-mark { fill: rgba(227, 155, 59, 0.34); }
+.summary .bar-strip { margin-top: 8px; }
+.loop-chip { white-space: nowrap; }
 .weak-repeat { color: #b5562f; font-style: normal; font-weight: 600; }
 .weak-advice { margin: 6px 0 0; font-size: 0.8rem; color: #5e5146; }
 .summary-measures ol { display: flex; gap: 6px; list-style: none; margin: 8px 0 0; padding: 0; flex-wrap: wrap; }
@@ -402,9 +407,8 @@ input[type="range"] {
 
 .score-meta {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0 14px;
+  gap: 14px;
   padding: 10px 14px 0;
   position: sticky;
   top: 0;

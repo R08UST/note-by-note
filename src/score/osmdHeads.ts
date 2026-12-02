@@ -22,7 +22,7 @@ interface OsmdContainer {
   StaffEntries?: OsmdStaffEntry[]
 }
 
-interface OsmdMeasure {
+export interface OsmdMeasure {
   MeasureNumberXML?: number
   MeasureNumber?: number
   VerticalSourceStaffEntryContainers?: OsmdContainer[]
@@ -54,6 +54,25 @@ function voiceOf(note: OsmdNote): string {
 }
 
 /** Every drawn head in the sheet, including other voices, ties, grace notes and cue notes. */
+/**
+ * The parser's number for each of OSMD's source measures: the written number, or the bar's
+ * position when it has none. An alternate ending is written as `number="X1"`, which has no
+ * numeric form, and the parser numbers such a bar by its position. OSMD's own counter skips a
+ * bar before the first ending and then runs one behind, and starts at 1 where a file starts at 0,
+ * so it cannot be used: the same printed bar would get two different numbers.
+ */
+export function measureNumbering(measures: readonly OsmdMeasure[]): (source: OsmdMeasure) => number {
+  const firstRaw = measures[0]?.MeasureNumberXML
+  const endingOffset = firstRaw != null && Number(firstRaw) === 0 ? 0 : 1
+  const positions = new Map<object, number>()
+  measures.forEach((measure, index) => positions.set(measure, index + endingOffset))
+  return (source) => {
+    const written = source.MeasureNumberXML
+    if (written != null && Number.isFinite(Number(written))) return Number(written)
+    return positions.get(source) ?? source.MeasureNumber ?? 0
+  }
+}
+
 export function collectHeads(
   sheet: {
     SourceMeasures?: OsmdMeasure[]
@@ -75,22 +94,9 @@ export function collectHeads(
     return key
   }
 
-  // An alternate ending is written as `number="X1"`, which has no numeric form. The parser numbers
-  // such a bar by its position, so OSMD's own counter (which skips a bar before the first ending and
-  // then runs one behind) cannot be used: the same printed bar would get two different numbers and the
-  // heads in it would never be found. Positions are mapped here the same way the parser maps them.
   const measures = sheet.SourceMeasures ?? []
-  const firstRaw = measures[0]?.MeasureNumberXML
-  const endingOffset = firstRaw != null && Number(firstRaw) === 0 ? 0 : 1
-  const positions = new Map<object, number>()
-  measures.forEach((measure, index) => positions.set(measure, index + endingOffset))
-  const measureOf = (note: OsmdNote): number => {
-    const source = note.SourceMeasure
-    if (!source) return 0
-    const written = source.MeasureNumberXML
-    if (written != null && Number.isFinite(Number(written))) return Number(written)
-    return positions.get(source) ?? source.MeasureNumber ?? 0
-  }
+  const numberOf = measureNumbering(measures)
+  const measureOf = (note: OsmdNote): number => (note.SourceMeasure ? numberOf(note.SourceMeasure) : 0)
 
   // A grace note is not in its voice's own entry list: OSMD keeps it in the measure's
   // vertical staff entry beside the note it decorates. Walking the bars covers both.
