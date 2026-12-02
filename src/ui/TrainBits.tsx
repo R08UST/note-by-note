@@ -1,5 +1,8 @@
+import type { Judgement } from '../judge/types'
 import type { PitchStatRecord } from '../storage/db'
 import { noteName } from '../score/pitch'
+import type { DrillBeatState } from '../train/drillFeedback'
+import { describeJudgement, judgementTone } from './format'
 import { audioUnlocked } from './useDrill'
 
 export function HeatKeys({ stats }: { stats: readonly PitchStatRecord[] }) {
@@ -97,13 +100,85 @@ export function StartStop({ status, disabled, onStart, onStop }: { status: Drill
   )
 }
 
-/** What to do next, in one line under the toolbar. */
-export function DrillHint({ status, timing, countBeat }: { status: DrillStatus; timing: 'wait' | 'strict'; countBeat: number | null }) {
-  if (status === 'countin') return <p className="train-hint is-count">预备 {countBeat ?? ''}</p>
-  if (status === 'playing') return <p className="train-hint">{timing === 'wait' ? '按谱弹，弹对了光标才往前走' : '跟着节拍器弹'}</p>
+/** Live beat pulse and judgement readout in one compact bar under the toolbar. */
+export function DrillHint({
+  status,
+  timing,
+  countBeat,
+  beatState,
+  last,
+  judgements = [],
+  perfectMs,
+}: {
+  status: DrillStatus
+  timing: 'wait' | 'strict'
+  countBeat: number | null
+  beatState?: DrillBeatState | null
+  last?: Judgement | null
+  judgements?: readonly Judgement[]
+  perfectMs?: number
+}) {
+  if (status === 'countin') {
+    const label = beatState
+      ? beatState.countInBars > 1
+        ? `预备 第 ${beatState.bar}/${beatState.countInBars} 小节 · ${beatState.countBeat}/${beatState.countTotal}`
+        : `预备 ${beatState.beat}/${beatState.beatsPerBar}`
+      : `预备 ${countBeat ?? ''}`
+    return (
+      <div className="drill-live is-count" role="status" aria-live="polite">
+        <span className="train-hint is-count">{label}</span>
+        {beatState && <BeatDots beatState={beatState} />}
+      </div>
+    )
+  }
+  if (status === 'playing') {
+    const hits = judgements.filter((item) => item.result === 'hit').length
+    const wrongs = judgements.filter((item) => item.result === 'wrong').length
+    const misses = judgements.filter((item) => item.result === 'miss').length
+    const extras = judgements.filter((item) => item.result === 'extra').length
+    const tone = last ? judgementTone(last, perfectMs) : 'idle'
+    return (
+      <div className="drill-live" role="status" aria-live="polite">
+        {timing === 'strict' && beatState && (
+          <div className="drill-pulse">
+            <span className="drill-bar-label">第 {beatState.bar} 小节</span>
+            <BeatDots beatState={beatState} />
+          </div>
+        )}
+        <span className={`drill-last tone-${tone}`}>
+          {last ? describeJudgement(last, perfectMs) : timing === 'wait' ? '按谱弹，弹对了光标才往前走' : '跟着节拍器弹'}
+        </span>
+        {judgements.length > 0 && (
+          <span className="drill-tally">
+            中 {hits} · 错 {wrongs} · 漏 {misses}
+            {extras > 0 ? ` · 多 ${extras}` : ''}
+          </span>
+        )}
+      </div>
+    )
+  }
   if (status === 'idle' && timing === 'strict' && !audioUnlocked()) return <p className="train-hint">先点一次「开始」：浏览器要点过一下才放节拍器。之后弹任意键就能开始。</p>
   if (status === 'idle') return <p className="train-hint">{timing === 'wait' ? '弹第一个音就开始，不用点按钮' : '弹任意键开始，先跟节拍器数拍'}</p>
   return null
+}
+
+function BeatDots({ beatState }: { beatState: DrillBeatState }) {
+  return (
+    <span className="beat-dots" aria-label={`第 ${beatState.beat} 拍，共 ${beatState.beatsPerBar} 拍`}>
+      {Array.from({ length: beatState.beatsPerBar }, (_, index) => {
+        const number = index + 1
+        const active = number === beatState.beat
+        const classes = ['beat-dot']
+        if (number === 1) classes.push('is-downbeat')
+        if (active) classes.push('is-active')
+        return (
+          <span key={number} className={classes.join(' ')}>
+            {number}
+          </span>
+        )
+      })}
+    </span>
+  )
 }
 
 /** Level explanation and sources, folded away until asked for. */

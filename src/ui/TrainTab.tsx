@@ -7,6 +7,7 @@ import type { TimeSignature } from '../score/parseMusicXml'
 import { Keyboard } from './Keyboard'
 import { RhythmPanel } from './RhythmPanel'
 import { SightPanel } from './SightPanel'
+import type { DrillFlashes } from './useDrill'
 
 const TechniquePanel = lazy(() => import('./TechniquePanel').then((mod) => ({ default: mod.TechniquePanel })))
 
@@ -64,6 +65,7 @@ export function TrainTab({ active, keyboardEnabled, latencyOffsetMs, piece, onSa
   const step = routine?.plan[routine.at]
   const [keyRange, setKeyRange] = useState({ low: 48, high: 84 })
   const [pressed, setPressed] = useState<Set<number>>(() => new Set())
+  const [flashes, setFlashes] = useState<DrillFlashes>({})
   const push = useRef<(event: PlayedEvent) => void>(() => {})
   const bind = useCallback((next: (event: PlayedEvent) => void) => {
     push.current = next
@@ -71,6 +73,10 @@ export function TrainTab({ active, keyboardEnabled, latencyOffsetMs, piece, onSa
   const onRange = useCallback((low: number, high: number) => {
     setKeyRange((prev) => (prev.low === low && prev.high === high ? prev : { low, high }))
   }, [])
+
+  useEffect(() => {
+    setFlashes({})
+  }, [pane])
 
   // MIDI, the computer keyboard and the on-screen keys all come through here, so every pane hears every source.
   inputRef.current = (event) => {
@@ -112,7 +118,7 @@ export function TrainTab({ active, keyboardEnabled, latencyOffsetMs, piece, onSa
 
   const technique = pane === 'scale' || pane === 'chord' || pane === 'finger'
   const range = technique ? keyRange : { low: 48, high: 84 }
-  const shared = { active, latencyOffsetMs, onBind: bind, onSaved, continuous, onContinuous }
+  const shared = { active, latencyOffsetMs, onBind: bind, onFlashes: setFlashes, onSaved, continuous, onContinuous }
 
   return (
     <section className="panel train">
@@ -144,7 +150,7 @@ export function TrainTab({ active, keyboardEnabled, latencyOffsetMs, piece, onSa
         low={range.low}
         high={range.high}
         pressed={pressed}
-        flashes={{}}
+        flashes={flashes}
         targets={[]}
         hints={[]}
         onEvent={(event) => inputRef.current(event)}

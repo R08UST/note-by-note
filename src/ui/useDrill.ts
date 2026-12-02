@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { beatToMs } from '../judge/judge'
 import type { Judgement, PlayedEvent, ScoreNote } from '../judge/types'
 import { RhythmMode } from '../modes/rhythmMode'
 import { WaitMode } from '../modes/waitMode'
@@ -7,12 +8,15 @@ import type { TimeSignature } from '../score/parseMusicXml'
 import { quarterBeatsPerMeasure } from '../score/parseMusicXml'
 import { MISS_CUSHION_MS, mapPerformanceToTransportMs, toScoreTimeMs } from '../transport/clock'
 import { startMetronome, stopMetronome, transportSeconds } from '../transport/metronome'
+import { acceptStrictTime, drillBeatState, sameBeatState, type DrillBeatState } from '../train/drillFeedback'
 import { timingForExercise } from '../train/timing'
 import type { Touch } from '../train/touch'
+import { scoreColor } from './format'
 import type { ScoreHandle } from './ScoreView'
 
 type Engine = WaitMode | RhythmMode
 export type DrillTiming = 'wait' | 'strict'
+export type DrillFlashes = Record<number, 'hit' | 'wrong' | 'miss' | 'extra'>
 
 interface DrillOptions {
   /** The panel is on screen. Only then does the first key start a take. */
@@ -51,15 +55,21 @@ export function useDrill({
 }: DrillOptions) {
   const [status, setStatus] = useState<'idle' | 'countin' | 'playing' | 'finished'>('idle')
   const [judgements, setJudgements] = useState<Judgement[]>([])
+  const [last, setLast] = useState<Judgement | null>(null)
+  const [flashes, setFlashes] = useState<DrillFlashes>({})
   const [summary, setSummary] = useState<RunSummary | null>(null)
   const [countBeat, setCountBeat] = useState<number | null>(null)
+  const [beatState, setBeatState] = useState<DrillBeatState | null>(null)
   const [current, setCurrent] = useState<ScoreNote[]>([])
+  const [perfectMs, setPerfectMs] = useState(80)
   const statusRef = useRef(status)
   const engineRef = useRef<Engine | null>(null)
   const judgementsRef = useRef<Judgement[]>([])
   const touchesRef = useRef<Touch[]>([])
   const downRef = useRef<Map<number, Touch>>(new Map())
   const rafRef = useRef(0)
+  const flashTimersRef = useRef<number[]>([])
+  const beatStateRef = useRef<DrillBeatState | null>(null)
   /** Which timing a key press would start, or null when this drill is off screen. */
   const autoStartRef = useRef<DrillTiming | null>(null)
   autoStartRef.current = active ? timing : null
@@ -71,23 +81,80 @@ export function useDrill({
   onStartRef.current = onStart
   const matchRef = useRef(match)
   matchRef.current = match
-  const runRef = useRef({ bpm, countIn: 4, timing, notes })
+  const runRef = useRef({
+    bpm,
+    barBeats: 4,
+    countInBars: 1,
+    countIn: 4,
+    timing,
+    notes,
+    earlyMs: 250,
+    firstNoteMs: 0,
+    latencyOffsetMs,
+  })
+
+  const clearFlashes = () => {
+    for (const timer of flashTimersRef.current) window.clearTimeout(timer)
+    flashTimersRef.current = []
+    setFlashes({})
+  }
+
+  const updateBeatState = (next: DrillBeatState | null) => {
+    if (sameBeatState(beatStateRef.current, next)) return
+    beatStateRef.current = next
+    setBeatState(next)
+    setCountBeat(next?.phase === 'countin' ? next.countBeat : null)
+  }
 
   const setRunStatus = (next: typeof status) => {
     statusRef.current = next
     setStatus(next)
   }
 
+  const record = useCallback((produced: Judgement[]) => {
+    if (produced.length === 0) return
+    judgementsRef.current = [...judgementsRef.current, ...produced]
+    setJudgements(judgementsRef.current)
+    setLast(produced[produced.length - 1] ?? null)
+    const livePerfect = perfectRef.current
+    for (const item of produced) {
+      if (item.noteId) scoreRef.current?.colorNote(item.noteId, scoreColor(item, livePerfect))
+      setFlashes((prev) => ({ ...prev, [item.pitch]: item.result }))
+      const timer = window.setTimeout(() => {
+        setFlashes((prev) => {
+          if (prev[item.pitch] !== item.result) return prev
+          const next = { ...prev }
+          delete next[item.pitch]
+          return next
+        })
+      }, 700)
+      flashTimersRef.current.push(timer)
+    }
+    const engine = engineRef.current
+    if (engine) setCurrent(engine.currentNotes())
+  }, [scoreRef])
+
+  const recordRef = useRef(record)
+  recordRef.current = record
+
   const finish = (reason: 'done' | 'stop') => {
     if (statusRef.current !== 'playing' && statusRef.current !== 'countin') return
     if (rafRef.current) cancelAnimationFrame(rafRef.current)
-    stopMetronome()
+    rafRef.current = 0
     const engine = engineRef.current
-    if (engine && timing === 'strict') engine.advanceTo(Number.POSITIVE_INFINITY)
+    if (engine && runRef.current.timing === 'strict') {
+      const now = toScoreTimeMs(transportSeconds() * 1000, runRef.current.countIn, runRef.current.bpm)
+      const flushed =
+        reason === 'done'
+          ? engine.advanceTo(Number.POSITIVE_INFINITY)
+          : engine.advanceTo(Math.max(0, now))
+      recordRef.current(flushed)
+    }
+    stopMetronome()
     const report = summarize(runRef.current.notes, judgementsRef.current, perfectRef.current)
     setSummary(report)
     setCurrent([])
-    setCountBeat(null)
+    updateBeatState(null)
     engineRef.current = null
     setRunStatus('finished')
     if (reason === 'done') onDoneRef.current(report, judgementsRef.current, touchesRef.current)
@@ -118,7 +185,8 @@ export function useDrill({
       })
       return
     }
-    if (statusRef.current !== 'playing') return
+    const phase = statusRef.current
+    if (phase !== 'playing' && !(phase === 'countin' && runRef.current.timing === 'strict')) return
     const engine = engineRef.current
     if (!engine) return
     let timeMs = 0
@@ -129,7 +197,8 @@ export function useDrill({
         transportSeconds: transportSeconds(),
       })
       timeMs = toScoreTimeMs(transportMs, runRef.current.countIn, runRef.current.bpm)
-      if (timeMs < 0) return
+      // Accept an early entrance inside the first note's window even if the count-in frame has not flipped yet.
+      if (!acceptStrictTime(timeMs, runRef.current.firstNoteMs, runRef.current.earlyMs, runRef.current.latencyOffsetMs)) return
     }
     const pitch = matchRef.current(event.pitch, engine.currentNotes())
     const produced = engine.push({ ...event, pitch, timeMs })
@@ -140,9 +209,7 @@ export function useDrill({
       touchesRef.current = [...touchesRef.current, touch]
       downRef.current.set(event.pitch, touch)
     }
-    judgementsRef.current = [...judgementsRef.current, ...produced]
-    setJudgements(judgementsRef.current)
-    setCurrent(engine.currentNotes())
+    recordRef.current(produced)
     if (runRef.current.timing === 'wait') scoreRef.current?.setBeat(engine.cursorBeat() ?? 0)
     if (engine.done()) finishRef.current('done')
   }, [scoreRef])
@@ -154,10 +221,15 @@ export function useDrill({
     engineRef.current = null
     judgementsRef.current = []
     if (rafRef.current) cancelAnimationFrame(rafRef.current)
+    rafRef.current = 0
     stopMetronome()
+    clearFlashes()
     setStatus('idle')
     setJudgements([])
+    setLast(null)
     setSummary(null)
+    beatStateRef.current = null
+    setBeatState(null)
     setCountBeat(null)
     setCurrent([])
   }, [notes])
@@ -165,6 +237,7 @@ export function useDrill({
   useEffect(() => {
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      for (const timer of flashTimersRef.current) window.clearTimeout(timer)
       stopMetronome()
     }
   }, [])
@@ -173,49 +246,61 @@ export function useDrill({
     if (notes.length === 0 || statusRef.current === 'playing' || statusRef.current === 'countin') return
     stopMetronome()
     if (rafRef.current) cancelAnimationFrame(rafRef.current)
+    rafRef.current = 0
+    clearFlashes()
     judgementsRef.current = []
     touchesRef.current = []
     downRef.current = new Map()
     setJudgements([])
+    setLast(null)
     setSummary(null)
     const windows = timingForExercise(notes, bpm, level)
     perfectRef.current = windows.perfectMs
-    const countIn = quarterBeatsPerMeasure(time) * countInBars
-    runRef.current = { bpm, countIn, timing, notes }
-    const engine: Engine = timing === 'wait' ? new WaitMode(notes) : new RhythmMode(notes, { bpm, latencyOffsetMs, earlyMs: windows.earlyMs, lateMs: windows.lateMs })
+    setPerfectMs(windows.perfectMs)
+    const barBeats = quarterBeatsPerMeasure(time)
+    const countIn = barBeats * countInBars
+    const firstBeat = notes.reduce((min, note) => Math.min(min, note.beat), Number.POSITIVE_INFINITY)
+    const firstNoteMs = Number.isFinite(firstBeat) ? beatToMs(firstBeat, bpm) : 0
+    runRef.current = {
+      bpm,
+      barBeats,
+      countInBars,
+      countIn,
+      timing,
+      notes,
+      earlyMs: windows.earlyMs,
+      firstNoteMs,
+      latencyOffsetMs,
+    }
+    const engine: Engine =
+      timing === 'wait'
+        ? new WaitMode(notes)
+        : new RhythmMode(notes, { bpm, latencyOffsetMs, earlyMs: windows.earlyMs, lateMs: windows.lateMs })
     engineRef.current = engine
     scoreRef.current?.prepare('both', engine.cursorBeat() ?? 0)
     setCurrent(engine.currentNotes())
     if (timing === 'wait') {
-      if (metronome) await startMetronome(bpm, countIn, true)
+      updateBeatState(null)
+      if (metronome) await startMetronome(bpm, barBeats, true)
+      if (engineRef.current !== engine) return
       setRunStatus('playing')
       return
     }
     setRunStatus('countin')
-    setCountBeat(1)
-    await startMetronome(bpm, countIn, metronome)
+    updateBeatState(drillBeatState(-(countIn * (60_000 / bpm)), bpm, barBeats, countInBars))
+    await startMetronome(bpm, barBeats, metronome)
     const phase: string = statusRef.current
-    if (phase !== 'countin') return
+    if (phase !== 'countin' || engineRef.current !== engine) return
     onStartRef.current?.()
     const loop = () => {
       if (statusRef.current !== 'countin' && statusRef.current !== 'playing') return
       const scoreMs = toScoreTimeMs(transportSeconds() * 1000, runRef.current.countIn, runRef.current.bpm)
-      if (scoreMs < 0) {
-        const beatMs = 60_000 / runRef.current.bpm
-        const elapsed = scoreMs + runRef.current.countIn * beatMs
-        setCountBeat(Math.min(runRef.current.countIn, Math.floor(elapsed / beatMs) + 1))
-      } else {
-        if (statusRef.current === 'countin') {
-          setRunStatus('playing')
-          setCountBeat(null)
-        }
+      updateBeatState(drillBeatState(scoreMs, runRef.current.bpm, runRef.current.barBeats, runRef.current.countInBars))
+      if (scoreMs >= 0) {
+        if (statusRef.current === 'countin') setRunStatus('playing')
         const live = engineRef.current
         if (live) {
-          const produced = live.advanceTo(scoreMs - MISS_CUSHION_MS)
-          if (produced.length > 0) {
-            judgementsRef.current = [...judgementsRef.current, ...produced]
-            setJudgements(judgementsRef.current)
-          }
+          recordRef.current(live.advanceTo(scoreMs - MISS_CUSHION_MS))
           scoreRef.current?.setBeat(scoreMs / (60_000 / runRef.current.bpm))
           const lastBeat = runRef.current.notes.reduce((max, note) => Math.max(max, note.beat + note.duration), 0)
           const endMs = (lastBeat * 60_000) / runRef.current.bpm + 400
@@ -234,7 +319,7 @@ export function useDrill({
   startRef.current = start
   const stop = () => finishRef.current('stop')
 
-  return { status, judgements, summary, countBeat, current, push, start, stop }
+  return { status, judgements, last, flashes, summary, countBeat, beatState, perfectMs, current, push, start, stop }
 }
 
 /** False until the page has had a click or key press, so audio may still be blocked. */

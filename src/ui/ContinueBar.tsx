@@ -8,6 +8,8 @@ interface ContinueBarProps {
   sessionClean: number
   itemId?: string
   hold: number | null
+  /** Continuous mode stayed on this exercise because the take did not pass. */
+  stayed?: boolean
   nextHandLabel?: string
   offer: boolean
   /** The offer is to step back a level instead of up. */
@@ -26,6 +28,7 @@ export function ContinueBar({
   sessionClean,
   itemId,
   hold,
+  stayed = false,
   nextHandLabel,
   offer,
   down = false,
@@ -34,7 +37,7 @@ export function ContinueBar({
 }: ContinueBarProps) {
   return (
     <div className="continue-bar">
-      <label className="check">
+      <label className="check" title="通过后自动进入下一题，未通过会留在本题">
         <input type="checkbox" checked={continuous} onChange={(event) => onContinuous(event.target.checked)} />
         连续练习
       </label>
@@ -48,6 +51,9 @@ export function ContinueBar({
         <span className="result-hold">
           {hold} 秒后下一题{nextHandLabel ? `（${nextHandLabel}）` : ''}
         </span>
+      )}
+      {stayed && hold == null && (
+        <span className="device-note">未通过，留在本题</span>
       )}
       {offer && (
         <div className="promote-offer" role="status">

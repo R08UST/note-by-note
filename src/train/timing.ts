@@ -44,3 +44,17 @@ export function medianOffset(samples: readonly number[]): number {
   const median = sorted.length % 2 === 1 ? sorted[mid]! : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2
   return Math.round(median)
 }
+
+/**
+ * Signed offset of a calibration tap against the nearest metronome beat, in
+ * `[-beatMs / 2, +beatMs / 2]`. An early tap before beat N is negative instead of
+ * wrapping around to almost +beatMs against beat N - 1.
+ */
+export function nearestBeatSample(
+  transportMs: number,
+  beatMs: number,
+): { beatIndex: number; offsetMs: number } | null {
+  if (!(beatMs > 0) || transportMs < -beatMs / 2) return null
+  const beatIndex = Math.round(transportMs / beatMs)
+  return { beatIndex, offsetMs: transportMs - beatIndex * beatMs }
+}

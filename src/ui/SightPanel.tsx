@@ -5,7 +5,9 @@ import { noteName } from '../score/pitch'
 import { listPitchStats, listTrainRuns, rememberPitches, saveTrainRun, type PitchStatRecord, type TrainRunRecord } from '../storage/db'
 import { MASTERY_TAKES, PITCH_GATE, TIME_GATE, levelStars, migratedSightLevel, qualifyingCount, shouldStepBack, unlockedThrough, weaknessMap, type TakeScore } from '../train/mastery'
 import { afterExercise, bankFileName, exerciseFromBank, nextHand } from '../train/bank'
+import { describeSightFeedback, shouldAutoAdvance, sightCountInBars, type SightFeedbackSummary } from '../train/drillFeedback'
 import { generateFlash, generateSightPhrase, SIGHT_LEVELS, sightLevel } from '../train/sight'
+import { timingForExercise } from '../train/timing'
 import { BankBar } from './BankBar'
 import { ContinueBar } from './ContinueBar'
 import { bankNumber, useQuestionBank } from './useQuestionBank'
@@ -13,7 +15,7 @@ import { DrillHint, HeatKeys, LevelInfo, LevelRail, StartStop } from './TrainBit
 import { DemoBar } from './DemoBar'
 import { describeNotes } from './format'
 import type { ScoreHandle } from './ScoreView'
-import { useDrill } from './useDrill'
+import { useDrill, type DrillFlashes } from './useDrill'
 
 const ScoreView = lazy(() => import('./ScoreView').then((mod) => ({ default: mod.ScoreView })))
 
@@ -21,6 +23,7 @@ interface SightPanelProps {
   active: boolean
   latencyOffsetMs: number
   onBind: (push: (event: PlayedEvent) => void) => void
+  onFlashes?: (flashes: DrillFlashes) => void
   onSaved: () => void
   onCheckpoint: (pieceId: string) => void
   continuous: boolean
@@ -29,12 +32,13 @@ interface SightPanelProps {
 
 const CARDS = 8
 
-export function SightPanel({ active, latencyOffsetMs, onBind, onSaved, onCheckpoint, continuous, onContinuous }: SightPanelProps) {
+export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved, onCheckpoint, continuous, onContinuous }: SightPanelProps) {
   const [level, setLevel] = useState(1)
   const [kind, setKind] = useState<'flash' | 'phrase' | 'weak'>('phrase')
   const [hand, setHand] = useState<'R' | 'L' | 'both'>('R')
-  const [bpm, setBpm] = useState(72)
+  const [bpm, setBpm] = useState(SIGHT_LEVELS[0]?.startBpm ?? 60)
   const [metronome, setMetronome] = useState(true)
+  const [extraCountIn, setExtraCountIn] = useState(false)
   const [hints, setHints] = useState(false)
   const [timing, setTiming] = useState<'wait' | 'strict'>('strict')
   const [octave, setOctave] = useState<'any' | 'exact'>('any')
@@ -46,7 +50,7 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onSaved, onCheckpo
   const [cardResults, setCardResults] = useState<{ hit: boolean; ms: number }[]>([])
   const [flashing, setFlashing] = useState(false)
   const [flashNote, setFlashNote] = useState('')
-  const [report, setReport] = useState<RunSummary | null>(null)
+  const [report, setReport] = useState<{ summary: RunSummary; feedback: SightFeedbackSummary; clean: boolean } | null>(null)
   const [hold, setHold] = useState<number | null>(null)
   const [session, setSession] = useState({ done: 0, clean: 0 })
   const [offer, setOffer] = useState<'up' | 'down' | null>(null)
@@ -117,10 +121,11 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onSaved, onCheckpo
     latencyOffsetMs,
     time: phrase.time,
     level: spec.id,
+    countInBars: sightCountInBars(phrase.time, extraCountIn),
     scoreRef,
     match: (played) => played,
     onDone: (summary, judgements) => {
-      setReport(summary)
+      const perfect = timingForExercise(phrase.notes, bpm, spec.id).perfectMs
       const onTime = summary.expected === 0 ? 0 : summary.perfects / summary.expected
       const accuracy = summary.expected === 0 ? 0 : summary.hits / summary.expected
       const itemId = phrase.itemId
@@ -129,6 +134,7 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onSaved, onCheckpo
       const firstAttempt = Boolean(itemId) && !retry && !attempted.current.has(itemId) && !bank.marks[itemId]
       if (itemId) attempted.current.add(itemId)
       const clean = accuracy >= PITCH_GATE && (timing === 'wait' || onTime >= TIME_GATE)
+      setReport({ summary, feedback: describeSightFeedback(phrase.notes, judgements, perfect, timing === 'strict'), clean })
       void saveTrainRun({
         mode: 'sight-phrase',
         level: spec.id,
@@ -162,10 +168,18 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onSaved, onCheckpo
         const after = qualifyingCount([...takes, take], spec.id)
         if (before < MASTERY_TAKES && after >= MASTERY_TAKES) setOffer('up')
       }
-      if (continuousRef.current) setHold(3)
+      if (shouldAutoAdvance(continuousRef.current, clean)) setHold(3)
       void rememberPitches(phrase.notes.map((note) => ({ pitch: note.pitch, hit: hitNote(note, judgements) }))).then(reload)
     },
   })
+
+  useEffect(() => {
+    onFlashes?.(phraseLike ? drill.flashes : {})
+  }, [drill.flashes, onFlashes, phraseLike])
+
+  useEffect(() => {
+    if (!continuous) setHold(null)
+  }, [continuous])
 
   const answerRef = useRef<(pitch: number, at: number) => void>(() => {})
   answerRef.current = (pitch: number, at: number) => {
@@ -329,7 +343,7 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onSaved, onCheckpo
               <button type="button" aria-pressed={timing === 'strict'} onClick={() => setTiming('strict')} title="跟节拍器">跟拍</button>
             </div>
             <label className="field">速度 {bpm}
-              <input type="range" min={48} max={132} value={bpm} onChange={(event) => setBpm(Number(event.target.value))} />
+              <input type="range" min={40} max={132} value={bpm} onChange={(event) => setBpm(Number(event.target.value))} />
             </label>
           </>
         ) : (
@@ -342,6 +356,11 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onSaved, onCheckpo
           <summary>更多</summary>
           <label className="check"><input type="checkbox" checked={hints} onChange={(event) => setHints(event.target.checked)} />显示音名</label>
           {phraseLike && <label className="check"><input type="checkbox" checked={metronome} onChange={(event) => setMetronome(event.target.checked)} />节拍器</label>}
+          {phraseLike && timing === 'strict' && (
+            <label className="check" title="数两小节预备拍再进入">
+              <input type="checkbox" checked={extraCountIn} onChange={(event) => setExtraCountIn(event.target.checked)} />预备两小节
+            </label>
+          )}
           {!phraseLike && (
             <label className="field">限时
               <select value={timerSeconds} onChange={(event) => setTimerSeconds(Number(event.target.value))}>
@@ -356,7 +375,15 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onSaved, onCheckpo
         </details>
       </div>
       {phraseLike ? (
-        <DrillHint status={drill.status} timing={timing} countBeat={drill.countBeat} />
+        <DrillHint
+          status={drill.status}
+          timing={timing}
+          countBeat={drill.countBeat}
+          beatState={drill.beatState}
+          last={drill.last}
+          judgements={drill.judgements}
+          perfectMs={drill.perfectMs}
+        />
       ) : (
         <p className="train-hint">{flashNote || (flashing ? '弹出这个音' : '弹任意键发牌')}</p>
       )}
@@ -368,7 +395,14 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onSaved, onCheckpo
           </Suspense>
         </div>
       )}
-      {phraseLike && report && <ResultLine summary={report} timing={timing === 'strict'} />}
+      {phraseLike && (drill.status === 'playing' || report) && (
+        <p className="score-legend">
+          <span><i className="legend-dot is-good" />绿：准时</span>
+          {timing === 'strict' && <span><i className="legend-dot is-warn" />黄：偏早/偏晚</span>}
+          <span><i className="legend-dot is-bad" />红：错音/漏弹</span>
+        </p>
+      )}
+      {phraseLike && report && <ResultLine summary={report.summary} feedback={report.feedback} timing={timing === 'strict'} />}
       {!phraseLike && cardResults.length > 0 && (
         <p className="train-result">
           这组 {cardResults.filter((item) => item.hit).length}/{cardResults.length} 正确
@@ -386,6 +420,7 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onSaved, onCheckpo
           sessionClean={session.clean}
           itemId={bank.current?.id}
           hold={hold}
+          stayed={continuous && report != null && !report.clean}
           nextHandLabel={handName(nextHand(hand), spec.together)}
           offer={offer != null}
           down={offer === 'down'}
@@ -451,15 +486,26 @@ function handName(hand: 'R' | 'L' | 'both', together: boolean): string {
   return together ? '双手' : '交替'
 }
 
-function ResultLine({ summary, timing }: { summary: RunSummary; timing: boolean }) {
+function ResultLine({ summary, feedback, timing }: { summary: RunSummary; feedback: SightFeedbackSummary; timing: boolean }) {
   const accuracy = summary.expected === 0 ? 0 : Math.round((summary.hits / summary.expected) * 100)
   const onTime = summary.expected === 0 ? 0 : Math.round((summary.perfects / summary.expected) * 100)
   return (
-    <p className="train-result">
-      音高 {accuracy}%{timing ? ` · 准时 ${onTime}%` : ''}
-      {summary.meanOffsetMs != null ? ` · 平均 ${Math.round(summary.meanOffsetMs)} ms` : ''}
-      {summary.timingSpreadMs != null ? ` · 分散 ${Math.round(summary.timingSpreadMs)} ms` : ''}
-    </p>
+    <div className="sight-report">
+      <p className="train-result">
+        音高 {accuracy}%（中 {feedback.hits}/{feedback.expected} · 错 {feedback.wrongs} · 漏 {feedback.misses}
+        {feedback.extras > 0 ? ` · 多 ${feedback.extras}` : ''}）
+        {timing ? ` · 准时 ${onTime}%` : ''}
+      </p>
+      {feedback.timingTip && <p className="device-note">{feedback.timingTip}</p>}
+      {feedback.mistakes.length > 0 && (
+        <ul className="device-note sight-mistakes">
+          {feedback.mistakes.map((item, index) => (
+            <li key={`${item}-${index}`}>{item}</li>
+          ))}
+        </ul>
+      )}
+      {feedback.paceTip && <p className="device-note">{feedback.paceTip}</p>}
+    </div>
   )
 }
 

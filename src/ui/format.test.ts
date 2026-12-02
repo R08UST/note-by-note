@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ScoreNote } from '../judge/types'
-import { describeNotes } from './format'
+import { describeJudgement, describeNotes, scoreColor } from './format'
 
 function note(pitch: number, hand: 'R' | 'L'): ScoreNote {
   return { id: `${hand}${pitch}`, pitch, beat: 0, duration: 1, hand, measure: 1 }
@@ -17,5 +17,15 @@ describe('describeNotes', () => {
 
   it('is empty with no notes', () => {
     expect(describeNotes([])).toBe('')
+  })
+})
+
+describe('custom perfectMs formatting', () => {
+  it('uses the drill perfect window for both color and timing text', () => {
+    const hit = { noteId: 't1', pitch: 60, result: 'hit' as const, offsetMs: 110 }
+    expect(scoreColor(hit, 150)).toBe('#1f8a5b')
+    expect(describeJudgement(hit, 150)).toBe('C4，准时')
+    expect(scoreColor(hit, 80)).toBe('#c9842a')
+    expect(describeJudgement(hit, 80)).toBe('C4，拖了 110 毫秒')
   })
 })

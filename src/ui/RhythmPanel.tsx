@@ -6,6 +6,7 @@ import type { TimeSignature } from '../score/parseMusicXml'
 import { latestRun, listTrainRuns, saveTrainRun, type TrainRunRecord } from '../storage/db'
 import { MASTERY_TAKES, PITCH_GATE, TIME_GATE, levelStars, qualifyingCount, unlockedThrough, type TakeScore } from '../train/mastery'
 import { afterExercise, bankFileName, exerciseFromBank } from '../train/bank'
+import { shouldAutoAdvance } from '../train/drillFeedback'
 import {
   generateHandsRhythm,
   generatePulse,
@@ -28,7 +29,7 @@ import { ContinueBar } from './ContinueBar'
 import { bankNumber, useQuestionBank } from './useQuestionBank'
 import { DemoBar } from './DemoBar'
 import type { ScoreHandle } from './ScoreView'
-import { useDrill } from './useDrill'
+import { useDrill, type DrillFlashes } from './useDrill'
 import { timingForExercise } from '../train/timing'
 
 const ScoreView = lazy(() => import('./ScoreView').then((mod) => ({ default: mod.ScoreView })))
@@ -38,6 +39,7 @@ interface RhythmPanelProps {
   latencyOffsetMs: number
   piece: { id: string; title: string; notes: ScoreNote[]; time: TimeSignature } | null
   onBind: (push: (event: PlayedEvent) => void) => void
+  onFlashes?: (flashes: DrillFlashes) => void
   onSaved: () => void
   continuous: boolean
   onContinuous: (value: boolean) => void
@@ -45,7 +47,7 @@ interface RhythmPanelProps {
 
 type RhythmKind = 'line' | 'hands' | 'pulse' | 'beat' | 'piece'
 
-export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onSaved, continuous, onContinuous }: RhythmPanelProps) {
+export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes, onSaved, continuous, onContinuous }: RhythmPanelProps) {
   const [level, setLevel] = useState(1)
   const [kind, setKind] = useState<RhythmKind>('line')
   const [bpm, setBpm] = useState(72)
@@ -61,6 +63,7 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onSaved, c
   const [worst, setWorst] = useState<number[]>([])
   const [runs, setRuns] = useState<TrainRunRecord[]>([])
   const [report, setReport] = useState<RunSummary | null>(null)
+  const [lastClean, setLastClean] = useState<boolean | null>(null)
   const [readout, setReadout] = useState<TimingReadout | null>(null)
   const [hold, setHold] = useState<number | null>(null)
   const [session, setSession] = useState({ done: 0, clean: 0 })
@@ -138,6 +141,7 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onSaved, c
       const firstAttempt = Boolean(itemId) && !retry && !attempted.current.has(itemId) && !bank.marks[itemId]
       if (itemId) attempted.current.add(itemId)
       const clean = accuracy >= PITCH_GATE && timing >= TIME_GATE
+      setLastClean(clean)
       void saveTrainRun({
         mode,
         level: kind === 'line' ? spec.id : 0,
@@ -164,7 +168,7 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onSaved, c
           const after = qualifyingCount([...takes, take], spec.id)
           if (before < MASTERY_TAKES && after >= MASTERY_TAKES) setOffer(true)
         }
-        if (continuousRef.current) setHold(3)
+        if (shouldAutoAdvance(continuousRef.current, clean)) setHold(3)
       }
       if (autoTempo && clean) setBpm((value) => Math.min(Math.round(spec.startBpm * 1.5), value + 5))
     },
@@ -173,6 +177,14 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onSaved, c
   useEffect(() => {
     onBind((event) => drill.push(event))
   })
+
+  useEffect(() => {
+    onFlashes?.(drill.flashes)
+  }, [drill.flashes, onFlashes])
+
+  useEffect(() => {
+    if (!continuous) setHold(null)
+  }, [continuous])
 
   const goNext = () => {
     setHold(null)
@@ -300,7 +312,15 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onSaved, c
       )}
       {kind === 'piece' && !piece && <p className="score-status">先在练习里打开一首曲子，再抽它的节奏。</p>}
       {kind === 'hands' && <p className="device-note">中央 C 以上算右手，以下算左手。</p>}
-      <DrillHint status={drill.status} timing="strict" countBeat={drill.countBeat} />
+      <DrillHint
+        status={drill.status}
+        timing="strict"
+        countBeat={drill.countBeat}
+        beatState={drill.beatState}
+        last={drill.last}
+        judgements={drill.judgements}
+        perfectMs={drill.perfectMs}
+      />
       <div className="score-frame train-score">
         <Suspense fallback={<div className="score-skeleton" aria-label="正在打开乐谱" />}>
           <ScoreView xml={exercise.xml} notes={exercise.notes} ref={scoreRef} onReady={() => {}} onError={() => {}} />
@@ -349,6 +369,7 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onSaved, c
           sessionClean={session.clean}
           itemId={bank.current?.id}
           hold={hold}
+          stayed={continuous && report != null && lastClean === false}
           offer={offer}
           onAccept={() => {
             setOffer(false)

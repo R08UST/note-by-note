@@ -5,13 +5,14 @@ import { listTrainRuns, saveTrainRun, type TrainRunRecord } from '../storage/db'
 import { MASTERY_TAKES, PITCH_GATE, TIME_GATE, levelStars, qualifyingCount, unlockedThrough, type TakeScore } from '../train/mastery'
 import { EMPTY_STREAK, LADDER_RUN, LADDER_STEP, bestCleanBpm, nextBpm, startBpm, type LadderStreak } from '../train/ladder'
 import { DAILY_TRIES } from '../train/daily'
+import { shouldAutoAdvance } from '../train/drillFeedback'
 import { crossingSpot, fingerSpot, techLevels, type TechBuilt, type TechKind } from '../train/technique'
 import { analyzeTouch, touchLine, unevenTrend, type TouchReport } from '../train/touch'
 import { ContinueBar } from './ContinueBar'
 import { DemoBar } from './DemoBar'
 import type { ScoreHandle } from './ScoreView'
 import { DrillHint, LevelInfo, LevelRail, StartStop } from './TrainBits'
-import { useDrill } from './useDrill'
+import { useDrill, type DrillFlashes } from './useDrill'
 
 const ScoreView = lazy(() => import('./ScoreView').then((mod) => ({ default: mod.ScoreView })))
 
@@ -20,6 +21,7 @@ interface TechniquePanelProps {
   active: boolean
   latencyOffsetMs: number
   onBind: (push: (event: PlayedEvent) => void) => void
+  onFlashes?: (flashes: DrillFlashes) => void
   onSaved: () => void
   onRange: (low: number, high: number) => void
   continuous: boolean
@@ -28,7 +30,7 @@ interface TechniquePanelProps {
   routine?: { level: number; index: number; step: number; total: number; onFinish: () => void }
 }
 
-export function TechniquePanel({ kind, active, latencyOffsetMs, onBind, onSaved, onRange, continuous, onContinuous, routine }: TechniquePanelProps) {
+export function TechniquePanel({ kind, active, latencyOffsetMs, onBind, onFlashes, onSaved, onRange, continuous, onContinuous, routine }: TechniquePanelProps) {
   const levels = techLevels(kind)
   const [place] = useState(() => routine ?? loadPlace(kind))
   /** The warm-up step is done and the next Enter or countdown moves to the next kind. */
@@ -43,6 +45,7 @@ export function TechniquePanel({ kind, active, latencyOffsetMs, onBind, onSaved,
   const [loop, setLoop] = useState(false)
   const [runs, setRuns] = useState<TrainRunRecord[]>([])
   const [report, setReport] = useState<string>('')
+  const [lastClean, setLastClean] = useState<boolean | null>(null)
   const [hold, setHold] = useState<number | null>(null)
   const [offer, setOffer] = useState(false)
   const [session, setSession] = useState({ done: 0, clean: 0 })
@@ -139,6 +142,7 @@ export function TechniquePanel({ kind, active, latencyOffsetMs, onBind, onSaved,
       const firstAttempt = !spot && !retry && !attempted.current.has(exercise.id)
       attempted.current.add(exercise.id)
       const clean = accuracy >= PITCH_GATE && (timing === 'wait' || onTime >= TIME_GATE)
+      setLastClean(clean)
       void saveTrainRun({
         mode: kind,
         level: spec.id,
@@ -175,13 +179,21 @@ export function TechniquePanel({ kind, active, latencyOffsetMs, onBind, onSaved,
         if (qualifyingCount(takes, spec.id) < MASTERY_TAKES && qualifyingCount([...takes, take], spec.id) >= MASTERY_TAKES) setOffer(true)
       }
       if (routine && !spot) routineDone.current = clean || session.done + 1 >= DAILY_TRIES
-      if (loopRef.current || continuousRef.current || spot || routine) setHold(3)
+      if (loopRef.current || spot || routine || shouldAutoAdvance(continuousRef.current, clean)) setHold(3)
     },
   })
 
   useEffect(() => {
     onBind(drill.push)
   }, [drill.push, onBind])
+
+  useEffect(() => {
+    onFlashes?.(drill.flashes)
+  }, [drill.flashes, onFlashes])
+
+  useEffect(() => {
+    if (!continuous && !loop && !spot && !routine) setHold(null)
+  }, [continuous, loop, spot, routine])
 
   const startRef = useRef(drill.start)
   startRef.current = drill.start
@@ -290,7 +302,15 @@ export function TechniquePanel({ kind, active, latencyOffsetMs, onBind, onSaved,
           <button type="button" onClick={() => { setSpot(null); setReport(''); setHold(null) }}>回到整条</button>
         </p>
       )}
-      <DrillHint status={drill.status} timing={timing} countBeat={drill.countBeat} />
+      <DrillHint
+        status={drill.status}
+        timing={timing}
+        countBeat={drill.countBeat}
+        beatState={drill.beatState}
+        last={drill.last}
+        judgements={drill.judgements}
+        perfectMs={drill.perfectMs}
+      />
       <div className="score-frame train-score">
         <Suspense fallback={<div className="score-skeleton" aria-label="正在打开乐谱" />}>
           <ScoreView xml={exercise.xml} notes={exercise.notes} ref={scoreRef} onReady={() => {}} onError={() => {}} />
@@ -321,6 +341,7 @@ export function TechniquePanel({ kind, active, latencyOffsetMs, onBind, onSaved,
         sessionClean={session.clean}
         itemId={exercise.id}
         hold={hold}
+        stayed={continuous && !loop && !spot && !routine && Boolean(report) && lastClean === false}
         offer={offer}
         onAccept={() => {
           setOffer(false)

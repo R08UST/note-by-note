@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MIN_WINDOW_MS, ioiRatio, medianOffset, timingForExercise } from './timing'
+import { MIN_WINDOW_MS, ioiRatio, medianOffset, nearestBeatSample, timingForExercise } from './timing'
 import type { ScoreNote } from '../judge/types'
 
 const quarter: ScoreNote = { id: 'q', pitch: 60, beat: 0, duration: 1, hand: 'R', measure: 1 }
@@ -39,5 +39,11 @@ describe('timing windows', () => {
   it('stores the median tap offset', () => {
     expect(medianOffset([40, 10, 30, 80])).toBe(35)
     expect(medianOffset([20, 10, 30])).toBe(20)
+  })
+
+  it('measures calibration taps against the nearest beat so early taps stay negative', () => {
+    expect(nearestBeatSample(2375, 800)).toEqual({ beatIndex: 3, offsetMs: -25 })
+    expect(nearestBeatSample(2430, 800)).toEqual({ beatIndex: 3, offsetMs: 30 })
+    expect(nearestBeatSample(-500, 800)).toBeNull()
   })
 })
