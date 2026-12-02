@@ -113,7 +113,11 @@ function staffMatches(markStaff: number | undefined, staff: number | undefined):
   return markStaff === staff
 }
 
-/** The last dynamic printed at or before `beat` that applies to `staff`. */
+/**
+ * The last dynamic printed at or before `beat`. A piano score usually prints one
+ * dynamic between the staves for both hands, so a mark on either staff counts; when
+ * the hands print different marks at the same moment, each hand keeps its own.
+ */
 function dynamicAt(
   dynamics: readonly DynamicMark[],
   beat: number,
@@ -122,7 +126,8 @@ function dynamicAt(
   let found: DynamicMark | undefined
   for (const mark of dynamics) {
     if (mark.beat > beat + 1e-3) break
-    if (!staffMatches(mark.staff, staff)) continue
+    const sameMoment = found != null && mark.beat <= found.beat + 1e-3
+    if (sameMoment && staffMatches(found!.staff, staff) && !staffMatches(mark.staff, staff)) continue
     found = mark
   }
   return found
@@ -145,13 +150,16 @@ function wedgeVelocity(
   const from = dynamicAt(dynamics, wedge.startBeat, staff)?.velocity ?? DEFAULT_MIDI_VELOCITY
   const end = wedge.endBeat
   if (end == null || end <= wedge.startBeat + 1e-3) return from
-  const next = dynamics.find(
-    (mark) => mark.beat > wedge.startBeat + 1e-3 && staffMatches(mark.staff, staff),
-  )
-  const to =
-    next && next.beat >= end - 1e-3
-      ? next.velocity
-      : from + (wedge.direction === 'crescendo' ? WEDGE_FALLBACK : -WEDGE_FALLBACK)
+  const next = dynamics.find((mark) => mark.beat > wedge.startBeat + 1e-3)
+  // The next dynamic only resolves the hairpin if it lies the way the hairpin points:
+  // a crescendo followed much later by a `p` still grows, it does not fade toward it.
+  const resolves =
+    next != null &&
+    next.beat >= end - 1e-3 &&
+    (wedge.direction === 'crescendo' ? next.velocity > from : next.velocity < from)
+  const to = resolves
+    ? next.velocity
+    : from + (wedge.direction === 'crescendo' ? WEDGE_FALLBACK : -WEDGE_FALLBACK)
   const span = end - wedge.startBeat
   const t = Math.min(1, Math.max(0, (beat - wedge.startBeat) / span))
   return from + (to - from) * t

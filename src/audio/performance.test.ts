@@ -37,10 +37,39 @@ describe('velocity', () => {
     expect(midiVelocityAt(0, undefined, {})).toBe(80)
   })
 
-  it('keeps a dynamic printed on one staff off the other', () => {
-    const dynamics = [{ beat: 0, velocity: 33, staff: 2 }]
-    expect(midiVelocityAt(0, 2, { dynamics })).toBe(33)
-    expect(midiVelocityAt(0, 1, { dynamics })).toBe(80)
+  it('plays a dynamic printed under one staff in both hands', () => {
+    const dynamics = [{ beat: 0, velocity: 33, staff: 1 }]
+    expect(midiVelocityAt(0, 1, { dynamics })).toBe(33)
+    expect(midiVelocityAt(2, 2, { dynamics })).toBe(33)
+  })
+
+  it('lets each hand keep its own dynamic when both print one at once', () => {
+    const dynamics = [
+      { beat: 0, velocity: 33, staff: 1 },
+      { beat: 0, velocity: 96, staff: 2 },
+      { beat: 4, velocity: 112, staff: 1 },
+    ]
+    expect(midiVelocityAt(1, 1, { dynamics })).toBe(33)
+    expect(midiVelocityAt(1, 2, { dynamics })).toBe(96)
+    expect(midiVelocityAt(5, 2, { dynamics })).toBe(112)
+  })
+
+  it('takes the later of two marks printed together on the other staff', () => {
+    const dynamics = [
+      { beat: 0, velocity: 111, staff: 1 },
+      { beat: 0, velocity: 100, staff: 1 },
+    ]
+    expect(midiVelocityAt(1, 1, { dynamics })).toBe(100)
+    expect(midiVelocityAt(1, 2, { dynamics })).toBe(100)
+  })
+
+  it('grows a crescendo even when the next printed dynamic is softer', () => {
+    const dynamics = [
+      { beat: 0, velocity: 96 },
+      { beat: 10, velocity: 49 },
+    ]
+    const wedges = [{ startBeat: 2, endBeat: 4, direction: 'crescendo' as const }]
+    expect(midiVelocityAt(4, undefined, { dynamics, wedges })).toBeGreaterThan(96)
   })
 
   it('ramps a hairpin from its dynamic to the next one', () => {
