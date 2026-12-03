@@ -124,6 +124,12 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved
     countInBars: sightCountInBars(phrase.time, extraCountIn),
     scoreRef,
     match: (played) => played,
+    onKeyRestart: () => {
+      if (hold != null) return false
+      retrying.current = true
+      setReport(null)
+      return true
+    },
     onDone: (summary, judgements) => {
       const perfect = timingForExercise(phrase.notes, bpm, spec.id).perfectMs
       const onTime = summary.expected === 0 ? 0 : summary.perfects / summary.expected

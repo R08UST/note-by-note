@@ -129,6 +129,12 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes,
     countInBars: 2,
     scoreRef,
     match: (played, upcoming) => matchRhythmPitch(played, upcoming, matchRule, chosen),
+    onKeyRestart: () => {
+      if (hold != null) return false
+      retrying.current = kind === 'line'
+      setReport(null)
+      return true
+    },
     onDone: (summary, judgements) => {
       setReport(summary)
       setReadout(readTiming(exercise.notes, judgements, timingForExercise(exercise.notes, bpm, spec.id).perfectMs))

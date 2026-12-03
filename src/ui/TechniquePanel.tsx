@@ -130,6 +130,12 @@ export function TechniquePanel({ kind, active, latencyOffsetMs, onBind, onFlashe
     countInBars: 1,
     scoreRef,
     match: (played) => played,
+    onKeyRestart: () => {
+      if (hold != null) return false
+      retrying.current = true
+      setReport('')
+      return true
+    },
     onDone: (summary, judgements, touches) => {
       if (!exercise || !spec) return
       const feel = analyzeTouch(exercise.notes, touches)

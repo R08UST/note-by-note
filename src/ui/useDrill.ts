@@ -15,6 +15,8 @@ import { scoreColor } from './format'
 import type { ScoreHandle } from './ScoreView'
 
 type Engine = WaitMode | RhythmMode
+/** Keys within this long after a take ends are taken as the tail of that take, not a retry. */
+const RESTART_QUIET_MS = 800
 export type DrillTiming = 'wait' | 'strict'
 export type DrillFlashes = Record<number, 'hit' | 'wrong' | 'miss' | 'extra'>
 
@@ -36,6 +38,11 @@ interface DrillOptions {
   onDone: (summary: RunSummary, judgements: Judgement[], touches: Touch[]) => void
   /** Called once the clock is running for a strict take, so sound can be scheduled on it. */
   onStart?: () => void
+  /**
+   * A key pressed after a take has ended starts it again only when this returns true.
+   * The panel says no while it is counting down to the next item, and clears its report when it says yes.
+   */
+  onKeyRestart?: () => boolean
 }
 
 export function useDrill({
@@ -52,6 +59,7 @@ export function useDrill({
   match,
   onDone,
   onStart,
+  onKeyRestart,
 }: DrillOptions) {
   const [status, setStatus] = useState<'idle' | 'countin' | 'playing' | 'finished'>('idle')
   const [judgements, setJudgements] = useState<Judgement[]>([])
@@ -74,11 +82,15 @@ export function useDrill({
   const autoStartRef = useRef<DrillTiming | null>(null)
   autoStartRef.current = active ? timing : null
   const startingRef = useRef(false)
+  /** When the last take ended, so a key still ringing out from it does not start the next one. */
+  const finishedAtRef = useRef(0)
   const perfectRef = useRef(80)
   const onDoneRef = useRef(onDone)
   onDoneRef.current = onDone
   const onStartRef = useRef(onStart)
   onStartRef.current = onStart
+  const onKeyRestartRef = useRef(onKeyRestart)
+  onKeyRestartRef.current = onKeyRestart
   const matchRef = useRef(match)
   matchRef.current = match
   const runRef = useRef({
@@ -156,6 +168,7 @@ export function useDrill({
     setCurrent([])
     updateBeatState(null)
     engineRef.current = null
+    finishedAtRef.current = performance.now()
     setRunStatus('finished')
     if (reason === 'done') onDoneRef.current(report, judgementsRef.current, touchesRef.current)
   }
@@ -173,9 +186,12 @@ export function useDrill({
     // Strict mode runs on the audio clock, which the browser keeps frozen until the page has had a real
     // click. MIDI is not a user gesture, so before that click a key cannot start a strict take.
     const auto = autoStartRef.current
-    if (statusRef.current === 'idle' && (auto === 'wait' || (auto === 'strict' && audioUnlocked()))) {
+    const ended = statusRef.current === 'finished'
+    if ((statusRef.current === 'idle' || ended) && (auto === 'wait' || (auto === 'strict' && audioUnlocked()))) {
       // The metronome may still be loading. Keys pressed meanwhile must not start a second take.
       if (startingRef.current) return
+      // After a take, a key retries the same item, so the hands can stay on the piano after a miss too.
+      if (ended && (performance.now() - finishedAtRef.current < RESTART_QUIET_MS || !onKeyRestartRef.current?.())) return
       startingRef.current = true
       // The first key starts the drill, so hands can stay on the piano. Wait mode also judges that key;
       // strict mode counts in first, so the key that started it is not part of the take.
@@ -290,7 +306,11 @@ export function useDrill({
     updateBeatState(drillBeatState(-(countIn * (60_000 / bpm)), bpm, barBeats, countInBars))
     await startMetronome(bpm, barBeats, metronome)
     const phase: string = statusRef.current
-    if (phase !== 'countin' || engineRef.current !== engine) return
+    if (phase !== 'countin' || engineRef.current !== engine) {
+      // The take was reset while the click was loading. Don't leave the click running on its own.
+      if (engineRef.current === null && phase === 'idle') stopMetronome()
+      return
+    }
     onStartRef.current?.()
     const loop = () => {
       if (statusRef.current !== 'countin' && statusRef.current !== 'playing') return

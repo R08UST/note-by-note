@@ -157,6 +157,15 @@ export function PracticeApp() {
   }, [piece])
 
   const notes = useMemo(() => parsed.score?.notes ?? [], [parsed.score])
+  // Kept stable across renders: every MIDI key re-renders this shell, and a new object here would
+  // rebuild the rhythm drill's exercise and drop the take that key belongs to.
+  const trainPiece = useMemo(
+    () =>
+      piece
+        ? { id: piece.id, title: piece.titleZh?.trim() || piece.title, notes, time: parsed.score?.timeSignature ?? { beats: 4, beatType: 4 } }
+        : null,
+    [piece, notes, parsed.score],
+  )
   const listenNotes = useMemo(() => {
     if (listenVoice === 'both') return notes
     if (listenVoice === 'other') return hands === 'both' ? notes : notes.filter((note) => note.hand !== hands)
@@ -1259,11 +1268,7 @@ export function PracticeApp() {
           active={tab === 'train'}
           keyboardEnabled={keyboardEnabled}
           latencyOffsetMs={latencyOffsetMs}
-          piece={
-            piece
-              ? { id: piece.id, title: piece.titleZh?.trim() || piece.title, notes, time: parsed.score?.timeSignature ?? { beats: 4, beatType: 4 } }
-              : null
-          }
+          piece={trainPiece}
           onSaved={() => {
             void listTrainRuns().then(setTrainRuns)
           }}
