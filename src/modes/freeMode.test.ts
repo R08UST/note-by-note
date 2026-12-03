@@ -204,6 +204,43 @@ describe('FreeMode resync', () => {
     expect(mode.done()).toBe(true)
   })
 
+  it('does not jump to a repeated phrase bars ahead after a late bass note', () => {
+    // Chopin B.150 bars 44 and 48: the same 3/4 bar returns four bars later, waltz chords in between.
+    const bar = (m: number, shift: number) => {
+      const b = (m - 1) * 3
+      return [
+        note({ id: `${m}b`, pitch: 43 + shift, beat: b, hand: 'L', measure: m }),
+        note({ id: `${m}m`, pitch: 71 + shift, beat: b, measure: m }),
+        note({ id: `${m}n`, pitch: 72 + shift, beat: b + 0.5, measure: m }),
+        ...[1, 2].flatMap((k) => [55, 59, 65].map((p) => note({ id: `${m}c${k}${p}`, pitch: p + shift, beat: b + k, hand: 'L', measure: m }))),
+      ]
+    }
+    const mode = new FreeMode([...bar(1, 0), ...bar(2, 3), ...bar(3, 5), ...bar(4, 7), ...bar(5, 0)])
+    mode.push(on(72, 0)) // slips onto the eighth, skipping the downbeat
+    mode.push(on(43, 20)) // plays the bass late
+    mode.push(on(72, 200)) // repeats the eighth
+    expect(mode.cursorBeat()).toBeLessThanOrEqual(4)
+  })
+
+  it('credits a chord tone that lands just after a slip pushed the cursor past its chord', () => {
+    const mode = new FreeMode([
+      note({ id: 'bass', pitch: 43, beat: 0, hand: 'L' }),
+      note({ id: 'top', pitch: 71, beat: 0 }),
+      note({ id: 'eighth', pitch: 72, beat: 0.5 }),
+      note({ id: 'next', pitch: 74, beat: 1 }),
+    ])
+    mode.push(on(72, 0)) // the right hand slips a semitone, onto the next written note
+    expect(mode.push(on(43, 8))).toEqual([{ noteId: 'bass', pitch: 43, result: 'hit' }])
+    expect(mode.judgements.filter((j) => j.result === 'miss').map((j) => j.noteId)).toEqual(['top'])
+  })
+
+  it('catches up after the player skips several bars', () => {
+    const mode = new FreeMode(Array.from({ length: 40 }, (_, i) => note({ id: `s${i}`, pitch: 40 + i, beat: i * 0.5 })))
+    for (const i of [0, 1, 2, 3, 24, 25, 26, 27, 28]) mode.push(on(40 + i, i * 100))
+    expect(mode.judgements.filter((j) => j.result === 'wrong')).toEqual([])
+    expect(mode.cursorBeat()).toBe(14.5)
+  })
+
   it('still flags a lone wrong key followed by the right note', () => {
     const mode = new FreeMode([60, 62, 64, 65].map((pitch, i) => note({ id: `s${i}`, pitch, beat: i * 0.25 })))
     mode.push(on(60, 0))

@@ -32,10 +32,19 @@ const BOUNCE_MS = 80
 const CHORD_SETTLE_MS = 60
 /** Window after completing a chord in which a lingering re-strike of its tone is ignored. */
 const PREV_CHORD_BOUNCE_MS = 120
+/** Window after the cursor skips ahead in which a key matching a skipped note is that chord landing late. */
+const LATE_TONE_MS = 150
 /** Maximum number of attacks ahead that score following may jump to recover from slips. */
 const MAX_LOOKAHEAD = 4
-/** Attacks ahead a two-key confirmation may jump to: one 4/4 bar of sixteenths. */
-const RESYNC_AHEAD = 16
+/** Beats ahead a two-key confirmation may jump to: one 4/4 bar of sixteenths. */
+const RESYNC_BEATS = 4
+/** Attacks ahead a longer confirmation may jump to when the player skipped whole bars. */
+const RESYNC_FAR_AHEAD = 32
+/** Latest keys that must follow the score, and fit nowhere within `RESYNC_BEATS` of the cursor, to jump
+ * further. Two keys are not enough there: a phrase repeated a few bars on can match a slip plus one correct note. */
+const RESYNC_FAR_KEYS = 4
+
+type Key = { pitch: number; timeMs: number; judgement?: Judgement }
 
 /**
  * Free-tempo mode: the player sets their own pace with no fixed clock or metronome.
@@ -52,7 +61,11 @@ export class FreeMode {
   private readonly _judgements: Judgement[] = []
   private wrongsAtCurrent = 0
   /** The wrong key just before this one, kept so the next key can confirm a jump ahead. */
-  private lastWrong: { judgement: Judgement; pitch: number; timeMs: number } | null = null
+  private lastWrong: Key | null = null
+  /** The keys just before this one, whatever they were judged, for confirming a jump over whole bars. */
+  private recent: Key[] = []
+  /** The attacks the cursor last skipped over and when, so their tones may still land late. */
+  private skipped: { from: number; to: number; timeMs: number } | null = null
 
   constructor(notes: ScoreNote[]) {
     const playable: ScoreNote[] = []
@@ -98,6 +111,9 @@ export class FreeMode {
     if (event.type !== 'on') return []
     const prevWrong = this.lastWrong
     this.lastWrong = null
+    const recent = this.recent
+    const key: Key = { pitch: event.pitch, timeMs: event.timeMs }
+    this.recent = [...recent, key].slice(1 - RESYNC_FAR_KEYS)
     if (this.done()) {
       const extra: Judgement = { pitch: event.pitch, result: 'extra' }
       this._judgements.push(extra)
@@ -143,6 +159,10 @@ export class FreeMode {
     // 2. Ignore an immediate key bounce of a pitch already hit in the current chord.
     if (this.recentHitIn(currentGroup, event.pitch, event.timeMs, BOUNCE_MS)) return []
 
+    // 2b. A tone of a chord the cursor just skipped, landing a moment late, is a hit on that chord, not a slip.
+    const late = this.lateTone(event)
+    if (late) return [late]
+
     // 3. Optional ornament lead-in sitting at or before the current beat.
     const leadIn = this.matchOptional(event.pitch, currentBeat - 1.5, currentBeat + 0.25)
     if (leadIn) {
@@ -170,7 +190,7 @@ export class FreeMode {
             (this.matchIn(targetGroup, prevWrong.pitch) ??
               (targetIndex - 1 > this.index ? this.matchIn(this.groups[targetIndex - 1], prevWrong.pitch) : undefined))
           if (prevWrong && credited) {
-            const at = this._judgements.indexOf(prevWrong.judgement)
+            const at = prevWrong.judgement ? this._judgements.indexOf(prevWrong.judgement) : -1
             if (at >= 0) this._judgements.splice(at, 1)
             this.recordHit(credited, prevWrong.timeMs)
             const hit: Judgement = { noteId: credited.id, pitch: prevWrong.pitch, result: 'hit' }
@@ -185,6 +205,7 @@ export class FreeMode {
               produced.push(miss)
             }
           }
+          this.skipped = { from: this.index, to: targetIndex, timeMs: event.timeMs }
           this.index = targetIndex
           this.wrongsAtCurrent = 0
           this.recordHit(ahead, event.timeMs)
@@ -223,51 +244,100 @@ export class FreeMode {
 
     // 7. Two keys in a row that follow the score further ahead mean the player dropped a run of
     // notes (typical in fast sixteenths): jump there instead of calling every later key wrong.
-    if (prevWrong) {
-      const resynced = this.resync(prevWrong, event)
-      if (resynced) return resynced
-    }
+    const resynced = this.resync(prevWrong, recent, event)
+    if (resynced) return resynced
 
     // 8. Otherwise flag a wrong key on the current measure without rewinding.
     const measure = currentGroup[0]?.measure
     const wrong: Judgement = { pitch: event.pitch, result: 'wrong', ...(measure != null && { measure }) }
     this._judgements.push(wrong)
     this.wrongsAtCurrent += 1
-    this.lastWrong = { judgement: wrong, pitch: event.pitch, timeMs: event.timeMs }
+    key.judgement = wrong
+    this.lastWrong = key
     return [wrong]
   }
 
-  private resync(prev: NonNullable<FreeMode['lastWrong']>, event: PlayedEvent): Judgement[] | null {
-    const end = Math.min(this.groups.length - 1, this.index + RESYNC_AHEAD)
+  /**
+   * Jump ahead when the player has dropped notes. Up to `RESYNC_BEATS`, the wrong key before plus this
+   * one must follow the score; further, the last `RESYNC_FAR_KEYS` keys must, and fit nowhere near the cursor.
+   */
+  private resync(prevWrong: Key | null, recent: Key[], event: PlayedEvent): Judgement[] | null {
+    const from = this.cursorBeat() ?? 0
+    const beatOf = (index: number) => this.groups[index][0].anchorBeat ?? this.groups[index][0].beat
+    if (prevWrong) {
+      for (let a = this.index + 1; a < this.groups.length && beatOf(a) - from <= RESYNC_BEATS; a += 1) {
+        if (this.follows(a, [prevWrong.pitch, event.pitch])) return this.jump(a, [prevWrong], event)
+      }
+    }
+    // Keys that landed where the cursor is say the player is not lost, so most of them must be wrong.
+    if (recent.length < RESYNC_FAR_KEYS - 1 || recent.filter((k) => k.judgement?.result === 'wrong').length < RESYNC_FAR_KEYS - 2) return null
+    const pitches = [...recent.map((k) => k.pitch), event.pitch]
+    for (let s = 0; s < this.groups.length; s += 1) {
+      if (Math.abs(beatOf(s) - from) <= RESYNC_BEATS && this.follows(s, pitches, true)) return null
+    }
+    const end = Math.min(this.groups.length - 1, this.index + RESYNC_FAR_AHEAD)
     for (let a = this.index + 1; a <= end; a += 1) {
-      const first = this.matchIn(this.groups[a], prev.pitch)
-      if (!first) continue
-      // The second key is another tone of the same chord, or the next written attack (graces may be skipped).
-      let second = this.groups[a].find((n) => n !== first && !this.hit.has(n.id) && n.pitch === event.pitch)
-      for (let b = a + 1; !second && b < this.groups.length; b += 1) {
-        second = this.matchIn(this.groups[b], event.pitch)
-        if (!isGraceGroup(this.groups[b])) break
-      }
-      if (!second) continue
-      const produced: Judgement[] = []
-      const at = this._judgements.indexOf(prev.judgement)
+      if (this.follows(a, pitches)) return this.jump(a, recent, event)
+    }
+    return null
+  }
+
+  /** Move to attack `a`, marking what lies between missed, and replay the confirming keys there. */
+  private jump(a: number, keys: Key[], event: PlayedEvent): Judgement[] {
+    const produced: Judgement[] = []
+    const replay = keys.filter((k) => k.judgement?.result === 'wrong')
+    for (const k of replay) {
+      const at = this._judgements.indexOf(k.judgement!)
       if (at >= 0) this._judgements.splice(at, 1)
-      for (let skipped = this.index; skipped < a; skipped += 1) {
-        for (const missed of this.groups[skipped]) {
-          if (this.hit.has(missed.id) || missed.optional) continue
-          const miss: Judgement = { noteId: missed.id, pitch: missed.pitch, result: 'miss' }
-          this._judgements.push(miss)
-          produced.push(miss)
-        }
+    }
+    for (let skipped = this.index; skipped < a; skipped += 1) {
+      for (const missed of this.groups[skipped]) {
+        if (this.hit.has(missed.id) || missed.optional) continue
+        const miss: Judgement = { noteId: missed.id, pitch: missed.pitch, result: 'miss' }
+        this._judgements.push(miss)
+        produced.push(miss)
       }
-      this.index = a
-      this.wrongsAtCurrent = 0
-      this.recordHit(first, prev.timeMs)
-      const hit: Judgement = { noteId: first.id, pitch: prev.pitch, result: 'hit' }
+    }
+    this.skipped = { from: this.index, to: a, timeMs: event.timeMs }
+    this.index = a
+    this.wrongsAtCurrent = 0
+    this.recent = []
+    for (const k of replay) produced.push(...this.push({ type: 'on', pitch: k.pitch, velocity: 0, timeMs: k.timeMs }))
+    return [...produced, ...this.push(event)]
+  }
+
+  /** True when `pitches` played in order follow the score from attack `a`: each key is another tone of
+   * the same chord or lands on the next written attack (printed graces may be skipped). */
+  private follows(a: number, pitches: number[], anyNote = false): boolean {
+    const used = new Set<string>()
+    let g = a
+    for (const [i, pitch] of pitches.entries()) {
+      const free = (index: number) =>
+        this.groups[index].find((n) => (anyNote || !this.hit.has(n.id)) && !used.has(n.id) && n.pitch === pitch)
+      let found = free(g)
+      for (let b = g + 1; !found && i > 0 && b < this.groups.length; b += 1) {
+        found = free(b)
+        if (found) g = b
+        else if (!isGraceGroup(this.groups[b])) break
+      }
+      if (!found) return false
+      used.add(found.id)
+    }
+    return true
+  }
+
+  private lateTone(event: PlayedEvent): Judgement | null {
+    const skip = this.skipped
+    if (!skip || event.timeMs - skip.timeMs > LATE_TONE_MS) return null
+    for (let g = skip.to - 1; g >= skip.from; g -= 1) {
+      const note = this.matchIn(this.groups[g], event.pitch)
+      if (!note) continue
+      const at = this._judgements.findIndex((j) => j.noteId === note.id && j.result === 'miss')
+      if (at >= 0) this._judgements.splice(at, 1)
+      this.recordHit(note, event.timeMs)
+      const hit: Judgement = { noteId: note.id, pitch: event.pitch, result: 'hit' }
       this._judgements.push(hit)
-      produced.push(hit)
-      this.advancePastFinished()
-      return [...produced, ...this.push(event)]
+      return hit
     }
     return null
   }
@@ -335,6 +405,7 @@ export class FreeMode {
   /** Skip ahead one attack without marking the current one missed. */
   advance(): void {
     this.lastWrong = null
+    this.recent = []
     if (this.index < this.groups.length - 1) {
       this.index += 1
       this.wrongsAtCurrent = 0
@@ -345,6 +416,7 @@ export class FreeMode {
   /** Move to the previous attack and drop its hits and timestamps so the player can replay it. */
   retreat(): void {
     this.lastWrong = null
+    this.recent = []
     const current = this.groups[this.index]
     if (this.index > 0 && current?.every((note) => !this.hit.has(note.id))) {
       this.index -= 1
