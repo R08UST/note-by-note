@@ -951,6 +951,28 @@ export function PracticeApp() {
                     onStop={practice.stop}
                   />
                   {loopChip}
+                  {loop && (
+                    <>
+                      <button
+                        type="button"
+                        className={grow ? 'button loop is-on' : 'button ghost'}
+                        aria-pressed={grow}
+                        title="干净一遍后自动往后接一句"
+                        onClick={() => setGrow((value) => !value)}
+                      >
+                        接句
+                      </button>
+                      <button
+                        type="button"
+                        className={ramp ? 'button loop is-on' : 'button ghost'}
+                        aria-pressed={ramp}
+                        title="干净一遍后速度 +4 BPM"
+                        onClick={() => setRamp((value) => !value)}
+                      >
+                        提速
+                      </button>
+                    </>
+                  )}
                   <span className="toolbar-sep" aria-hidden="true" />
                   <ListenBar
                     toolbar

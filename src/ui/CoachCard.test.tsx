@@ -23,6 +23,10 @@ describe('CoachCard', () => {
     act(() => root.render(<CoachCard runs={runs} measures={[1, 2, 3]} oneHanded={false} onApply={onApply} onPracticeAround={() => {}} />))
     expect(host.textContent).toContain('上次练习 · 昨天')
     expect(host.textContent).toContain('第 2 小节（左手错音）')
+    const legend = host.querySelector('details.coach-legend') as HTMLDetailsElement | null
+    expect(legend).not.toBeNull()
+    expect(legend?.open).toBe(false)
+    expect(legend?.querySelector('summary')?.textContent).toContain('认熟 2 · 在练 1 小节')
     const apply = [...host.querySelectorAll('button')].find((button) => button.textContent === '一键设好')!
     act(() => apply.click())
     expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ start: 1, end: 3, hands: 'L', mode: 'wait' }))

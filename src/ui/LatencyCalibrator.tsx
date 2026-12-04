@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PlayedEvent } from '../judge/types'
 import { mapPerformanceToTransportMs } from '../transport/clock'
 import { startMetronome, stopMetronome, transportSeconds } from '../transport/metronome'
-import { medianOffset, nearestBeatSample } from '../train/timing'
+import { nearestBeatSample, summarizeCalibration, type CalibrationResult } from '../train/timing'
 
 interface LatencyCalibratorProps {
   value: number
@@ -23,7 +23,7 @@ export function LatencyCalibrator({ value, onChange, bind }: LatencyCalibratorPr
   const [running, setRunning] = useState(false)
   const [tapCount, setTapCount] = useState(0)
   const [lastOffset, setLastOffset] = useState<number | null>(null)
-  const [doneOffset, setDoneOffset] = useState<number | null>(null)
+  const [doneResult, setDoneResult] = useState<CalibrationResult | null>(null)
   const [flash, setFlash] = useState(false)
   const taps = useRef<number[]>([])
   const lastBeat = useRef(-1)
@@ -59,9 +59,9 @@ export function LatencyCalibrator({ value, onChange, bind }: LatencyCalibratorPr
       setTapCount(taps.current.length)
       setLastOffset(Math.round(sample.offsetMs))
       if (taps.current.length >= TARGET_TAPS) {
-        const result = medianOffset(taps.current)
-        onChangeRef.current(result)
-        setDoneOffset(result)
+        const result = summarizeCalibration(taps.current)
+        onChangeRef.current(result.offsetMs)
+        setDoneResult(result)
         stop()
       }
     },
@@ -79,7 +79,7 @@ export function LatencyCalibrator({ value, onChange, bind }: LatencyCalibratorPr
     ready.current = false
     setTapCount(0)
     setLastOffset(null)
-    setDoneOffset(null)
+    setDoneResult(null)
 
     bind((event) => {
       if (event.type !== 'on') return
@@ -165,7 +165,7 @@ export function LatencyCalibrator({ value, onChange, bind }: LatencyCalibratorPr
             type="button"
             className="button ghost"
             onClick={() => {
-              setDoneOffset(null)
+              setDoneResult(null)
               onChange(0)
             }}
           >
@@ -180,9 +180,11 @@ export function LatencyCalibrator({ value, onChange, bind }: LatencyCalibratorPr
             : `已采 ${tapCount} / ${TARGET_TAPS} 拍${lastOffset != null ? ` · 上一下 ${lastOffset > 0 ? `+${lastOffset}` : lastOffset} ms` : ''}`}
         </p>
       )}
-      {!running && doneOffset != null && (
-        <p className="device-note" role="status">
-          校准完成：中位数 {doneOffset > 0 ? `+${doneOffset}` : doneOffset} ms（已应用）
+      {!running && doneResult != null && (
+        <p className={doneResult.stable ? 'device-note' : 'device-note tone-warn'} role="status">
+          {doneResult.stable
+            ? `校准完成：中位数 ${doneResult.offsetMs > 0 ? `+${doneResult.offsetMs}` : doneResult.offsetMs} ms（离散度 ±${doneResult.spreadMs} ms，已应用）`
+            : `校准完成：中位数 ${doneResult.offsetMs > 0 ? `+${doneResult.offsetMs}` : doneResult.offsetMs} ms（已应用），但敲击波动较大（±${doneResult.spreadMs} ms），建议听稳拍子重测一次。`}
         </p>
       )}
     </div>

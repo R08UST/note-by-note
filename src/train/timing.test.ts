@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MIN_WINDOW_MS, ioiRatio, medianOffset, nearestBeatSample, timingForExercise } from './timing'
+import { CALIBRATION_MAX_SPREAD_MS, MIN_WINDOW_MS, ioiRatio, medianOffset, nearestBeatSample, summarizeCalibration, timingForExercise } from './timing'
 import type { ScoreNote } from '../judge/types'
 
 const quarter: ScoreNote = { id: 'q', pitch: 60, beat: 0, duration: 1, hand: 'R', measure: 1 }
@@ -45,5 +45,16 @@ describe('timing windows', () => {
     expect(nearestBeatSample(2375, 800)).toEqual({ beatIndex: 3, offsetMs: -25 })
     expect(nearestBeatSample(2430, 800)).toEqual({ beatIndex: 3, offsetMs: 30 })
     expect(nearestBeatSample(-500, 800)).toBeNull()
+  })
+
+  it('flags unsteady calibration taps when sample spread exceeds the stability threshold', () => {
+    const steady = summarizeCalibration([18, 22, 15, 25, 20, 19, 21, 24])
+    expect(steady.offsetMs).toBe(21)
+    expect(steady.spreadMs).toBeLessThanOrEqual(CALIBRATION_MAX_SPREAD_MS)
+    expect(steady.stable).toBe(true)
+
+    const shaky = summarizeCalibration([-60, 80, -35, 95, 10, -50, 70, 20])
+    expect(shaky.spreadMs).toBeGreaterThan(CALIBRATION_MAX_SPREAD_MS)
+    expect(shaky.stable).toBe(false)
   })
 })

@@ -69,10 +69,15 @@ export function CoachCard({ runs, measures, oneHanded, origin, brief = false, on
         </p>
       )}
       {!brief && (
-        <p className="coach-legend">
-          {stageCounts.map(([stage, count]) => `${STAGE_ZH[stage]} ${count}`).join(' · ')}
-          {' 小节。认熟＝「等我」双手弹对，连贯＝「自由拍」弹对，合拍＝「跟拍」弹对。弹完一遍，成绩里的小节条按这个上色，红框是又出错，虚框是该复习。在谱上按住一个小节再拖，就循环拖过的小节。'}
-        </p>
+        <details className="coach-legend">
+          <summary title="点击查看进度和颜色说明">
+            <span>{stageCounts.map(([stage, count]) => `${STAGE_ZH[stage]} ${count}`).join(' · ')} 小节</span>
+            <span className="coach-legend-help" aria-hidden="true">?</span>
+          </summary>
+          <p className="coach-legend-body">
+            认熟＝「等我」双手弹对，连贯＝「自由拍」弹对，合拍＝「跟拍」弹对。弹完一遍，成绩里的小节条按这个上色，红框是又出错，虚框是该复习。在谱上按住一个小节再拖，就循环拖过的小节。
+          </p>
+        </details>
       )}
       {trouble.length > 0 && (
         <div className="trouble-bar" aria-label="常错的地方">

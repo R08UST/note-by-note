@@ -36,6 +36,17 @@ export function ioiRatio(expectedMs: readonly number[], playedMs: readonly numbe
   return passed / count
 }
 
+/** Above this sample spread, calibration taps drifted too far apart to trust without a warning. */
+export const CALIBRATION_MAX_SPREAD_MS = 35
+
+export interface CalibrationResult {
+  offsetMs: number
+  /** Sample standard deviation of the tap offsets, rounded to ms. */
+  spreadMs: number
+  /** True when the player tapped steadily enough around the beat. */
+  stable: boolean
+}
+
 /** Median tap-minus-click offset. Positive means the tap arrived after the click. */
 export function medianOffset(samples: readonly number[]): number {
   if (samples.length === 0) return 0
@@ -43,6 +54,16 @@ export function medianOffset(samples: readonly number[]): number {
   const mid = Math.floor(sorted.length / 2)
   const median = sorted.length % 2 === 1 ? sorted[mid]! : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2
   return Math.round(median)
+}
+
+/** Summarize calibration taps with both the robust median offset and the sample spread. */
+export function summarizeCalibration(samples: readonly number[]): CalibrationResult {
+  const offsetMs = medianOffset(samples)
+  if (samples.length < 2) return { offsetMs, spreadMs: 0, stable: true }
+  const mean = samples.reduce((sum, value) => sum + value, 0) / samples.length
+  const variance = samples.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (samples.length - 1)
+  const spreadMs = Math.round(Math.sqrt(variance))
+  return { offsetMs, spreadMs, stable: spreadMs <= CALIBRATION_MAX_SPREAD_MS }
 }
 
 /**

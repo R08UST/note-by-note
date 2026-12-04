@@ -28,31 +28,31 @@ colors:
   hand-left-deep: "#2f6f62"
 typography:
   display:
-    fontFamily: "Iowan Old Style, Palatino, Palatino Linotype, Georgia, serif"
+    fontFamily: "Iowan Old Style, Palatino, Palatino Linotype, Georgia, Noto Serif SC, Songti SC, STSong, serif"
     fontSize: "3rem"
     fontWeight: 400
     lineHeight: 0.9
   headline:
-    fontFamily: "Iowan Old Style, Palatino, Palatino Linotype, Georgia, serif"
+    fontFamily: "Iowan Old Style, Palatino, Palatino Linotype, Georgia, Noto Serif SC, Songti SC, STSong, serif"
     fontSize: "1.5rem"
     fontWeight: 400
     lineHeight: 1.2
   title:
-    fontFamily: "Iowan Old Style, Palatino, Palatino Linotype, Georgia, serif"
+    fontFamily: "Iowan Old Style, Palatino, Palatino Linotype, Georgia, Noto Serif SC, Songti SC, STSong, serif"
     fontSize: "1.15rem"
     fontWeight: 560
     letterSpacing: "-0.03em"
   numeral:
-    fontFamily: "Iowan Old Style, Palatino, Palatino Linotype, Georgia, serif"
+    fontFamily: "Iowan Old Style, Palatino, Palatino Linotype, Georgia, Noto Serif SC, Songti SC, STSong, serif"
     fontSize: "1.25rem"
     fontWeight: 400
     lineHeight: 1.15
   body:
-    fontFamily: "Avenir Next, Segoe UI, sans-serif"
+    fontFamily: "Avenir Next, PingFang SC, HarmonyOS Sans SC, Segoe UI, Microsoft YaHei UI, sans-serif"
     fontSize: "0.875rem"
     fontWeight: 400
   label:
-    fontFamily: "Avenir Next, Segoe UI, sans-serif"
+    fontFamily: "Avenir Next, PingFang SC, HarmonyOS Sans SC, Segoe UI, Microsoft YaHei UI, sans-serif"
     fontSize: "0.8rem"
     fontWeight: 400
     letterSpacing: "0.04em"
@@ -204,8 +204,8 @@ A warm, low-light palette: walnut browns, ivory ink, cream paper, and one amber 
 
 ## Typography
 
-**Display / Title Font:** Iowan Old Style (with Palatino, Palatino Linotype, Georgia, serif)
-**Body / Label Font:** Avenir Next (with Segoe UI, sans-serif)
+**Display / Title Font:** Iowan Old Style (with Palatino, Palatino Linotype, Georgia, Noto Serif SC, Songti SC, STSong, serif)
+**Body / Label Font:** Avenir Next (with PingFang SC, HarmonyOS Sans SC, Segoe UI, Microsoft YaHei UI, sans-serif)
 
 **Character:** A bookish old-style serif for names and numbers next to a clear humanist sans for operating. It reads like an engraved score title beside a practice log.
 

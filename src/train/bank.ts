@@ -105,12 +105,31 @@ export function tooSimilar(left: { rhythm: string; pitches: string }, right: { r
 
 /** How many of the last served items the next one is kept away from. */
 export const CONTRAST_WINDOW = 3
+/** How strongly recorded pitch error rates pull an unseen bank item ahead of equally contrasting peers. */
+const WEAKNESS_PULL = 0.35
+
+/** Mean recorded error rate across the sounding notes of one bank item. */
+function itemWeakness(notes: readonly StoredNote[], weakness: ReadonlyMap<number, number>): number {
+  let sum = 0
+  let count = 0
+  for (const note of notes) {
+    if (note.p == null) continue
+    sum += weakness.get(note.p) ?? 0
+    count += 1
+  }
+  return count === 0 ? 0 : sum / count
+}
 
 /**
  * Unseen first, never one of the recent ones. Among those, the item least like the last
- * few served, so two neighbours in the file do not come back to back. Ties keep file order.
+ * few served, gently preferring items that contain the player's weak pitches. Ties keep file order.
  */
-export function nextItem<T extends { id: string; notes?: readonly StoredNote[] }>(items: readonly T[], seen: ReadonlySet<string>, recent: readonly string[]): T | undefined {
+export function nextItem<T extends { id: string; notes?: readonly StoredNote[] }>(
+  items: readonly T[],
+  seen: ReadonlySet<string>,
+  recent: readonly string[],
+  weakness?: ReadonlyMap<number, number>,
+): T | undefined {
   if (items.length === 0) return undefined
   const blocked = new Set(recent.slice(-RECENT_WINDOW))
   const unseen = items.filter((item) => !seen.has(item.id) && !blocked.has(item.id))
@@ -122,14 +141,18 @@ export function nextItem<T extends { id: string; notes?: readonly StoredNote[] }
     .map((id) => byId.get(id)?.notes)
     .filter((notes): notes is readonly StoredNote[] => notes != null)
     .map((notes) => noteKeys(notes))
-  if (last.length === 0) return candidates[0]
+  const hasWeakness = Boolean(weakness && [...weakness.values()].some((rate) => rate > 0))
+  if (last.length === 0 && !hasWeakness) return candidates[0]
   let best = candidates[0]
   let bestScore = Infinity
   for (const item of candidates) {
     if (!item.notes) continue
-    const keys = noteKeys(item.notes)
     let score = 0
-    for (const other of last) score = Math.max(score, editSimilarity(keys.rhythm, other.rhythm) + editSimilarity(keys.pitches, other.pitches))
+    if (last.length > 0) {
+      const keys = noteKeys(item.notes)
+      for (const other of last) score = Math.max(score, editSimilarity(keys.rhythm, other.rhythm) + editSimilarity(keys.pitches, other.pitches))
+    }
+    if (hasWeakness && weakness) score -= itemWeakness(item.notes, weakness) * WEAKNESS_PULL
     if (score < bestScore) {
       bestScore = score
       best = item
@@ -161,7 +184,7 @@ export interface AdvancePlan {
  * The level never changes here. A retry stays on the same item.
  * Otherwise the current item joins the recent window and is treated as seen.
  */
-export function afterExercise<T extends { id: string }>(options: {
+export function afterExercise<T extends { id: string; notes?: readonly StoredNote[] }>(options: {
   items: readonly T[]
   seen: ReadonlySet<string>
   recent: readonly string[]
@@ -170,6 +193,7 @@ export function afterExercise<T extends { id: string }>(options: {
   level: number
   hand: PracticeHand
   cycleHands: boolean
+  weakness?: ReadonlyMap<number, number>
 }): AdvancePlan {
   if (options.retry) {
     return {
@@ -184,7 +208,7 @@ export function afterExercise<T extends { id: string }>(options: {
   const seen = new Set(options.seen)
   seen.add(options.currentId)
   const hand = options.cycleHands ? nextHand(options.hand) : options.hand
-  const itemId = hand === options.hand ? nextItem(options.items, seen, recent)?.id : undefined
+  const itemId = hand === options.hand ? nextItem(options.items, seen, recent, options.weakness)?.id : undefined
   return {
     level: options.level,
     hand,

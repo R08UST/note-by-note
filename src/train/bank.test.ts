@@ -128,6 +128,13 @@ describe('serving order', () => {
     expect(nextItem([a, nearA, other], new Set(), [])?.id).toBe('A')
   })
 
+  it('prefers unseen items that contain the player’s weak pitches', () => {
+    const plain = item('P', [...bar(1, [60, 62, 64, 62], [12, 12, 12, 12])])
+    const weak = item('W', [...bar(1, [65, 67, 65, 67], [12, 12, 12, 12])])
+    const weakness = new Map([[65, 0.5], [67, 0.4]])
+    expect(nextItem([plain, weak], new Set(), [], weakness)?.id).toBe('W')
+  })
+
   it('never lets the left hand repeat a right-hand tune at the same level', () => {
     const directory = `${process.cwd()}/src/train/banks`
     for (let level = 1; level <= 10; level += 1) {

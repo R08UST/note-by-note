@@ -6,7 +6,7 @@ export function bankNumber(id: string): number {
   return Number(id.match(/(\d+)$/)?.[1] ?? 0)
 }
 
-export function useQuestionBank(name: string, enabled: boolean) {
+export function useQuestionBank(name: string, enabled: boolean, weakness?: ReadonlyMap<number, number>) {
   const [items, setItems] = useState<BankItem[]>([])
   const [itemId, setItemId] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
@@ -15,6 +15,8 @@ export function useQuestionBank(name: string, enabled: boolean) {
   const recentByName = useRef<Map<string, string[]>>(new Map())
   const nameRef = useRef(name)
   nameRef.current = name
+  const weaknessRef = useRef(weakness)
+  weaknessRef.current = weakness
 
   const reloadMarks = () =>
     listBankMarks().then((rows) => {
@@ -47,7 +49,7 @@ export function useQuestionBank(name: string, enabled: boolean) {
 
   useEffect(() => {
     if (!enabled || !ready || itemId || items.length === 0) return
-    const next = nextItem(items, new Set(Object.keys(marks)), recentByName.current.get(name) ?? [])
+    const next = nextItem(items, new Set(Object.keys(marks)), recentByName.current.get(name) ?? [], weaknessRef.current)
     if (next) setItemId(next.id)
   }, [enabled, ready, itemId, items, marks])
 
@@ -61,7 +63,7 @@ export function useQuestionBank(name: string, enabled: boolean) {
 
   const advance = () => {
     if (current) commitRecent([...recentIds(), current.id].slice(-RECENT_WINDOW))
-    const next = nextItem(items, new Set(Object.keys(marks)), recentIds())
+    const next = nextItem(items, new Set(Object.keys(marks)), recentIds(), weaknessRef.current)
     setItemId(next?.id ?? null)
   }
 

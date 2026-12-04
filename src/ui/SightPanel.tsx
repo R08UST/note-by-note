@@ -70,10 +70,7 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved
 
   const reload = () => {
     void listTrainRuns().then(setRuns)
-    void listPitchStats().then((rows) => {
-      setStats(rows)
-      weaknessRef.current = weaknessMap(rows.map((stat) => ({ pitch: stat.pitch, seen: stat.seen, errors: stat.errors, reactionMs: stat.reactionMs })))
-    })
+    void listPitchStats().then(setStats)
   }
   useEffect(reload, [])
 
@@ -92,17 +89,24 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved
   const unlocked = unlockedThrough(takes, SIGHT_LEVELS.length)
   const spec = sightLevel(Math.min(level, unlocked))
   const phraseLike = kind !== 'flash'
-  const bank = useQuestionBank(bankFileName('s', spec.id, hand), phraseLike)
+  // Only standard phrase drills come from the fixed bank; weak-point mode generates targeted phrases live.
+  const useBank = kind === 'phrase'
+  const weakness = useMemo(
+    () => weaknessMap(stats.map((stat) => ({ pitch: stat.pitch, seen: stat.seen, errors: stat.errors, reactionMs: stat.reactionMs }))),
+    [stats],
+  )
+  weaknessRef.current = weakness
+  const bank = useQuestionBank(bankFileName('s', spec.id, hand), useBank, weakness)
 
   const phrase = useMemo(() => {
-    if (phraseLike && bank.current) {
+    if (useBank && bank.current) {
       const number = bankNumber(bank.current.id)
       const built = exerciseFromBank(bank.current, `视奏 S${spec.id} · 第 ${number} 题`, hand)
       return { ...built, itemId: bank.current.id, seed: number }
     }
     const built = generateSightPhrase({ level: spec.id, seed, hand, weakness: weaknessRef.current, focusWeak: kind === 'weak' })
     return { ...built, itemId: '', seed }
-  }, [phraseLike, bank.current, spec.id, hand, seed, kind])
+  }, [useBank, bank.current, spec.id, hand, seed, kind])
   const cards = useMemo(() => {
     if (phraseLike) return []
     return Array.from({ length: CARDS }, (_, index) =>
@@ -240,6 +244,10 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved
   const goNext = () => {
     setHold(null)
     setReport(null)
+    if (!useBank) {
+      setSeed((value) => value + 1)
+      return
+    }
     if (!bank.current) {
       bank.advance()
       return
@@ -253,6 +261,7 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved
       level: spec.id,
       hand,
       cycleHands: true,
+      weakness: weaknessRef.current,
     })
     bank.commitRecent(plan.recent)
     if (plan.hand !== hand) setHand(plan.hand)
@@ -324,9 +333,9 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved
       <LevelRail count={SIGHT_LEVELS.length} prefix="S" value={spec.id} unlocked={unlocked} stars={(id) => levelStars(takes, id)} onChange={setLevel} />
       <div className="train-bar">
         <div className="segmented" role="group" aria-label="视奏题型">
-          <button type="button" aria-pressed={kind === 'phrase'} onClick={() => setKind('phrase')}>短句</button>
-          <button type="button" aria-pressed={kind === 'flash'} onClick={() => setKind('flash')}>单音卡片</button>
-          <button type="button" aria-pressed={kind === 'weak'} onClick={() => setKind('weak')} title="多出你常错的音">弱点</button>
+          <button type="button" aria-pressed={kind === 'phrase'} onClick={() => { setReport(null); setHold(null); setKind('phrase') }}>短句</button>
+          <button type="button" aria-pressed={kind === 'flash'} onClick={() => { setReport(null); setHold(null); setKind('flash') }}>单音卡片</button>
+          <button type="button" aria-pressed={kind === 'weak'} onClick={() => { setReport(null); setHold(null); setKind('weak') }} title="多出你常错的音">弱点</button>
         </div>
         <div className="segmented" role="group" aria-label="哪只手">
           <button type="button" aria-pressed={hand === 'R'} onClick={() => setHand('R')}>右手</button>
@@ -424,10 +433,10 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved
           busy={busy}
           sessionDone={session.done}
           sessionClean={session.clean}
-          itemId={bank.current?.id}
+          itemId={useBank ? bank.current?.id : undefined}
           hold={hold}
           stayed={continuous && report != null && !report.clean}
-          nextHandLabel={handName(nextHand(hand), spec.together)}
+          nextHandLabel={useBank ? handName(nextHand(hand), spec.together) : undefined}
           offer={offer != null}
           down={offer === 'down'}
           onAccept={() => {
@@ -456,7 +465,7 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved
           onBeat={(beat) => scoreRef.current?.setBeat(beat)}
         />
       )}
-      {phraseLike && (
+      {useBank && (
         <BankBar
           items={bank.items}
           currentId={bank.current?.id}
@@ -466,7 +475,14 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved
           onPick={(id) => { setReport(null); bank.pick(id) }}
         />
       )}
-      {phraseLike && bank.current && <p className="device-note">第 {bankNumber(bank.current.id)} 题 · {bank.current.source}</p>}
+      {useBank && bank.current && <p className="device-note">第 {bankNumber(bank.current.id)} 题 · {bank.current.source}</p>}
+      {kind === 'weak' && (
+        <p className="device-note">
+          {stats.some((row) => row.errors > 0)
+            ? '按你最近常错的音实时生成短句。'
+            : '还没有错音记录，先按当前级别随机出题；弹几遍后会自动偏向薄弱音。'}
+        </p>
+      )}
       {spec.id === 3 || spec.id === 6 || spec.id === 10 ? (
         <div className="omr-actions">
           <span className="device-note">过关试奏，只读一遍：</span>

@@ -28,8 +28,8 @@
   --font-sm: 0.8125rem;
   --font-md: 0.875rem;
   --font-lg: 1rem;
-  --serif: "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif;
-  --sans: "Avenir Next", "Segoe UI", sans-serif;
+  --serif: "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, "Noto Serif SC", "Songti SC", "STSong", serif;
+  --sans: "Avenir Next", "PingFang SC", "HarmonyOS Sans SC", "Segoe UI", "Microsoft YaHei UI", sans-serif;
   --tone-good: #8ddebe;
   --tone-warn: #f0c27a;
   --tone-bad: #ffb1a3;
@@ -301,9 +301,29 @@ input[type="range"] {
 .coach strong { color: var(--paper-ink); }
 .coach-good { color: var(--moss); font-style: normal; }
 .coach-plan { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
-.coach-setup { color: #7b6b5b; font-size: 0.78rem; }
-.coach-plan .button { padding: 2px 10px; font-size: 0.8rem; }
-.coach-legend { font-size: 0.74rem; color: #7b6b5b; }
+.coach-setup { color: var(--paper-muted); font-size: var(--font-xs); }
+.coach-plan .button { padding: 2px 10px; font-size: var(--font-xs); }
+.coach-legend { margin: 0 0 6px; font-size: var(--font-xs); color: var(--paper-muted); }
+.coach-legend > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+.coach-legend > summary::-webkit-details-marker { display: none; }
+.coach-legend-help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid currentColor;
+  font-size: 0.7rem;
+  line-height: 1;
+}
+.coach-legend-body { margin: 4px 0 0; max-width: 72ch; }
 .coach .trouble-bar { margin: 0; }
 /* One cell per bar, pinned above the score: fill is how far the bar has come, the bottom
    edge how it went this time, the top edge the loop. Wide enough for a finger, and a
