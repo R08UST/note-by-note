@@ -112,6 +112,7 @@ export function PracticeApp() {
   const [scoreState, setScoreState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [mapInfo, setMapInfo] = useState({ matched: 0, total: 0 })
   const [scoreMessage, setScoreMessage] = useState<string | null>(null)
+  const [pdfProgress, setPdfProgress] = useState<number | null>(null)
   const [fileError, setFileError] = useState<string | null>(null)
   const [midiOn, setMidiOn] = useState(false)
   const [midiBusy, setMidiBusy] = useState(false)
@@ -1115,10 +1116,18 @@ export function PracticeApp() {
                       <button
                         type="button"
                         className="button ghost"
-                        title="排成 A4 页面，在打印窗口里选“另存为 PDF”"
-                        onClick={() => void printScore(piece.xml, piece.titleZh?.trim() || piece.title).catch(() => setScoreMessage('导出 PDF 失败。'))}
+                        disabled={pdfProgress !== null}
+                        title="导出 A4 矢量乐谱 PDF（内嵌 MusicXML，可无损重新导入）"
+                        onClick={() => {
+                          if (pdfProgress !== null) return
+                          setScoreMessage(null)
+                          setPdfProgress(0)
+                          void printScore(piece.xml, piece.titleZh?.trim() || piece.title, (fraction) => setPdfProgress(fraction))
+                            .catch(() => setScoreMessage('导出 PDF 失败。'))
+                            .finally(() => setPdfProgress(null))
+                        }}
                       >
-                        导出 PDF
+                        {pdfProgress === null ? '导出 PDF' : pdfProgress > 0 ? `导出中 ${Math.round(pdfProgress * 100)}%` : '导出中…'}
                       </button>
                     </div>
                   </div>
