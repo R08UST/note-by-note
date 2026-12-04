@@ -12988,5 +12988,20 @@
     "measures": 94,
     "key": "E♭",
     "time": "4/4"
+  },
+  {
+    "id": "noc-shostakovich-spanish-dance",
+    "level": "L3",
+    "title": "Spanish Dance",
+    "title_zh": "西班牙舞曲",
+    "composer": "Dmitri Shostakovich",
+    "license": "作曲仍受版权保护",
+    "attribution": "作曲仍受版权保护，不属于公有领域。按用户提供的谱面照片（6 页，67 小节）手工录入，未录指法和连线。",
+    "source_url": "",
+    "file": "pieces/noc-shostakovich-spanish-dance.musicxml",
+    "hands": "two",
+    "measures": 67,
+    "key": "A",
+    "time": "4/4"
   }
 ]
