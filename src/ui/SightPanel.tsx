@@ -3,6 +3,7 @@ import type { Judgement, PlayedEvent, ScoreNote } from '../judge/types'
 import type { RunSummary } from '../report/summary'
 import { noteName } from '../score/pitch'
 import { listPitchStats, listTrainRuns, rememberPitches, saveTrainRun, type PitchStatRecord, type TrainRunRecord } from '../storage/db'
+import { saveTrainRunAndTake } from '../storage/upload'
 import { MASTERY_TAKES, PITCH_GATE, TIME_GATE, levelStars, migratedSightLevel, qualifyingCount, shouldStepBack, unlockedThrough, weaknessMap, type TakeScore } from '../train/mastery'
 import { afterExercise, bankFileName, exerciseFromBank, nextHand } from '../train/bank'
 import { describeSightFeedback, shouldAutoAdvance, sightCountInBars, type SightFeedbackSummary } from '../train/drillFeedback'
@@ -134,7 +135,7 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved
       setReport(null)
       return true
     },
-    onDone: (summary, judgements) => {
+    onDone: (summary, judgements, _touches, take) => {
       const perfect = timingForExercise(phrase.notes, bpm, spec.id).perfectMs
       const onTime = summary.expected === 0 ? 0 : summary.perfects / summary.expected
       const accuracy = summary.expected === 0 ? 0 : summary.hits / summary.expected
@@ -145,7 +146,7 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved
       if (itemId) attempted.current.add(itemId)
       const clean = accuracy >= PITCH_GATE && (timing === 'wait' || onTime >= TIME_GATE)
       setReport({ summary, feedback: describeSightFeedback(phrase.notes, judgements, perfect, timing === 'strict'), clean })
-      void saveTrainRun({
+      void saveTrainRunAndTake(take, {
         mode: 'sight-phrase',
         level: spec.id,
         createdAt: Date.now(),

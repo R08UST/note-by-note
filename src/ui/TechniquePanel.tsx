@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { Judgement, PlayedEvent } from '../judge/types'
 import { noteName } from '../score/pitch'
-import { listTrainRuns, saveTrainRun, type TrainRunRecord } from '../storage/db'
+import { listTrainRuns, type TrainRunRecord } from '../storage/db'
+import { saveTrainRunAndTake } from '../storage/upload'
 import { MASTERY_TAKES, PITCH_GATE, TIME_GATE, levelStars, qualifyingCount, unlockedThrough, type TakeScore } from '../train/mastery'
 import { EMPTY_STREAK, LADDER_RUN, LADDER_STEP, bestCleanBpm, nextBpm, startBpm, type LadderStreak } from '../train/ladder'
 import { DAILY_TRIES } from '../train/daily'
@@ -136,7 +137,7 @@ export function TechniquePanel({ kind, active, latencyOffsetMs, onBind, onFlashe
       setReport('')
       return true
     },
-    onDone: (summary, judgements, touches) => {
+    onDone: (summary, judgements, touches, take) => {
       if (!exercise || !spec) return
       const feel = analyzeTouch(exercise.notes, touches)
       setTouch(feel)
@@ -149,7 +150,7 @@ export function TechniquePanel({ kind, active, latencyOffsetMs, onBind, onFlashe
       attempted.current.add(exercise.id)
       const clean = accuracy >= PITCH_GATE && (timing === 'wait' || onTime >= TIME_GATE)
       setLastClean(clean)
-      void saveTrainRun({
+      void saveTrainRunAndTake(take, {
         mode: kind,
         level: spec.id,
         createdAt: Date.now(),

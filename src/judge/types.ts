@@ -113,6 +113,8 @@ export interface PlayedEvent {
   /** Milliseconds on the transport / score clock, not the moment the handler ran. */
   timeMs: number
   type: 'on' | 'off'
+  /** Where the key came from. The computer and on-screen keyboards have no real velocity or touch. */
+  source?: 'midi' | 'keys' | 'screen'
 }
 
 export type JudgementResult = 'hit' | 'wrong' | 'miss' | 'extra'

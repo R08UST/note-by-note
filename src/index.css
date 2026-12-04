@@ -439,6 +439,14 @@ input[type="range"] {
 .score-host { min-height: 200px; padding: 0 8px 12px; }
 .score-host svg { width: auto; max-width: none; height: auto; }
 .score-host .is-practice-note { outline: 2px solid rgba(227, 155, 59, 0.9); outline-offset: 1px; }
+/* A wrong key, written where it would sit on the staff, fading in a second. */
+.score-host .ghost-note { pointer-events: none; opacity: 0; animation: ghost-fade 1s ease-out; }
+.score-host .ghost-note ellipse { fill: var(--coral); }
+.score-host .ghost-note line { stroke: var(--coral); stroke-width: 1.2; }
+@keyframes ghost-fade { from { opacity: 0.7; } to { opacity: 0; } }
+/* Wait mode: the names of the notes being waited for, after a long pause. */
+.score-host .stall-hint { pointer-events: none; fill: var(--paper-muted); font-family: var(--sans); font-weight: 600; paint-order: stroke; stroke: var(--paper); stroke-width: 3px; animation: hint-in 0.4s ease-out; }
+@keyframes hint-in { from { opacity: 0; } to { opacity: 1; } }
 .score-skeleton { min-height: 220px; border-radius: 12px; background: repeating-linear-gradient(-45deg, var(--paper-shade), var(--paper-shade) 12px, #e7dcc8 12px, #e7dcc8 24px); }
 
 .score-status {
@@ -1376,6 +1384,8 @@ input[type="range"] {
 
 @media (prefers-reduced-motion: reduce) {
   .game-combo, .game-count, .game-rank { animation: none; }
+  .score-host .ghost-note { animation: none; opacity: 0.5; }
+  .score-host .stall-hint { animation: none; }
 }
 /* The light skins need dark numbers. */
 .game.skin-candy .game-hud, .game.skin-ink .game-hud { color: #2a1f24; text-shadow: none; }

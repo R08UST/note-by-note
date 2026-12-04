@@ -4,6 +4,7 @@ import { KEY_BINDINGS } from '../midi/keyboardMap'
 import { ALL_INPUTS, attachInput, enableMidi, listInputs, midiGranted, midiSupported, rescanMidi, watchInputs, type MidiPortInfo } from '../midi/webmidi'
 import { firstOnset, selectHands, type HandSelection } from '../modes/hands'
 import type { PracticeMode } from '../modes/practiceMode'
+import { stallHintDelayMs } from '../modes/waitMode'
 import { barsText, dailyTotals, measureProgress, type Prescription } from '../report/coach'
 import { runTones } from '../report/weakSpots'
 import { BarStrip } from './BarStrip'
@@ -89,6 +90,7 @@ export function PracticeApp() {
   const [grow, setGrow] = useState(true)
   const [resetOnError, setResetOnError] = useState(true)
   const [honorMarks, setHonorMarks] = useState(false)
+  const [stallHints, setStallHints] = useState(true)
   const [rangeStart, setRangeStart] = useState(1)
   const [rangeEnd, setRangeEnd] = useState(1)
   const [cursorBeat, setCursorBeat] = useState(0)
@@ -137,6 +139,10 @@ export function PracticeApp() {
   const autoAdvance = useRef(false)
   const scoreRef = useRef<ScoreHandle>(null)
   const listenRef = useRef<ListenHandle>(null)
+  /** The coach plan last applied, so a take can say whether it followed it. */
+  const planRef = useRef<Prescription | null>(null)
+  /** When the demo last played, and of which piece. */
+  const demoRef = useRef<{ pieceId: string; at: number } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const trainInput = useRef<(event: PlayedEvent) => void>(() => {})
@@ -220,6 +226,15 @@ export function PracticeApp() {
     expression,
     // MIDI reaches practice from every tab but Train, and a player may be playing along with the demo.
     allowAutoStart: () => tabRef.current === 'practice' && scoreState === 'ready' && !listenRef.current?.playing(),
+    takeContext: () => {
+      const plan = planRef.current
+      const demo = demoRef.current
+      return {
+        fromPlan: plan != null && plan.start === rangeStart && plan.end === rangeEnd && plan.hands === hands && plan.mode === mode,
+        demoAgoMs: demo && demo.pieceId === piece?.id ? Date.now() - demo.at : null,
+        stallHints: mode === 'wait' && stallHints,
+      }
+    },
   })
 
   useEffect(() => {
@@ -280,6 +295,7 @@ export function PracticeApp() {
       if (settings.continuous === false) setContinuous(false)
       if (settings.resetOnError === false) setResetOnError(false)
       if (settings.honorMarks === true) setHonorMarks(true)
+      if (settings.stallHints === false) setStallHints(false)
       if (settings.lastLibraryId) setLastLibraryId(settings.lastLibraryId)
       setAudioPrefs({
         muted: settings.muted ?? false,
@@ -329,8 +345,9 @@ export function PracticeApp() {
       focusMode,
       resetOnError,
       honorMarks,
+      stallHints,
     })
-  }, [hydrated, bpm, hands, mode, latencyOffsetMs, lastLibraryId, continuous, sound, keyboardOpen, scoreZoom, focusMode, resetOnError, honorMarks])
+  }, [hydrated, bpm, hands, mode, latencyOffsetMs, lastLibraryId, continuous, sound, keyboardOpen, scoreZoom, focusMode, resetOnError, honorMarks, stallHints])
 
   useEffect(() => {
     if (!hydrated || !catalogReady || restoreSettled || userPicked.current) return
@@ -394,12 +411,13 @@ export function PracticeApp() {
         else if (tabRef.current === 'game') gameInput.current(event)
         else practice.handleInput(event)
       },
-      (down) => {
+      (down, timeMs) => {
         void import('../audio/engine').then((engine) => engine.monitorPedal(down))
+        if (tabRef.current === 'practice') practice.handlePedal(down, timeMs)
       },
     )
     // `inputs` is a dependency so a keyboard plugged in later is picked up by the all-inputs listener.
-  }, [midiOn, inputId, inputs, practice.handleInput, midiEpoch])
+  }, [midiOn, inputId, inputs, practice.handleInput, practice.handlePedal, midiEpoch])
 
   useEffect(() => {
     if (!midiOn) return
@@ -639,6 +657,7 @@ export function PracticeApp() {
   const pieceMeasures = [...new Set(notes.map((note) => note.measure))].sort((a, b) => a - b)
   /** Set up what the coach prescribes: passage, mode, hand and tempo, looping, without starting. */
   const applyPlan = (plan: Prescription) => {
+    planRef.current = plan
     setMode(plan.mode)
     setHands(plan.hands)
     if (plan.bpm != null) setBpm(plan.bpm)
@@ -746,6 +765,23 @@ export function PracticeApp() {
   // Focus is the play view of a loaded piece; with no piece, or on another tab, the full chrome shows.
   const focused = focusMode && tab === 'practice' && piece != null
   const canStart = !running && notesInBeats(active, { startBeat: cursorBeat, endBeat }).length > 0 && scoreState !== 'loading'
+
+  // Wait mode: a long pause on one attack writes its note names beside the heads. Any key
+  // press hands back a new current list, which clears the names and restarts the wait.
+  const { status: runStatus, current: waitingFor, judgements: judged, countHint } = practice
+  useEffect(() => {
+    if (!stallHints || mode !== 'wait' || runStatus !== 'playing' || waitingFor.length === 0) return
+    const ids = waitingFor.map((note) => note.id)
+    const score = scoreRef.current
+    const timer = window.setTimeout(() => {
+      score?.hint?.(ids)
+      countHint()
+    }, stallHintDelayMs(judged))
+    return () => {
+      window.clearTimeout(timer)
+      score?.hint?.(null)
+    }
+  }, [stallHints, mode, runStatus, waitingFor, judged, countHint])
 
   useEffect(() => {
     if (tab !== 'practice') return
@@ -991,6 +1027,7 @@ export function PracticeApp() {
                     showKeyboard={false}
                     onSounding={setListenHands}
                     onBeat={(beat) => {
+                      demoRef.current = { pieceId: piece.id, at: Date.now() }
                       setCursorBeat(beat)
                       scoreRef.current?.setBeat(beat)
                     }}
@@ -1044,6 +1081,12 @@ export function PracticeApp() {
                         <label className="check">
                           <input type="checkbox" checked={resetOnError} onChange={(event) => setResetOnError(event.target.checked)} />
                           弹错就回到这一小节开头
+                        </label>
+                      )}
+                      {mode === 'wait' && (
+                        <label className="check">
+                          <input type="checkbox" checked={stallHints} onChange={(event) => setStallHints(event.target.checked)} />
+                          卡住时在谱上标出音名
                         </label>
                       )}
                       <p className="device-note">空格开始或停止，专注时按 Esc 显示工具。点音符就从那个音重来。方向键换音，Alt+方向键换小节。按住 Shift 再点，选到那个音。循环遍数 0 表示一直循环。播放中也可以点谱上的音或小节，音乐会从那里接着放。</p>
@@ -1506,7 +1549,7 @@ export function PracticeApp() {
               onChange={(event) => setPlayerName(event.target.value)}
             />
           </label>
-          <p className="device-note">每弹完一遍，按键和判定结果会上传到本站服务器，只用来改进判定和练习建议。不收集其他个人信息。填了名字，方便区分是谁弹的。</p>
+          <p className="device-note">每弹完一遍曲子或一道训练题，按键、踏板和判定结果会上传到本站服务器，只用来改进判定和练习建议。不收集其他个人信息。填了名字，方便区分是谁弹的。</p>
           <details className="settings-more">
             <summary>电脑键盘对应哪些音</summary>
           <div className="key-map">

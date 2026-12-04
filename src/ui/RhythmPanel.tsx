@@ -3,7 +3,8 @@ import type { PlayedEvent, ScoreNote } from '../judge/types'
 import type { RunSummary } from '../report/summary'
 import { noteName } from '../score/pitch'
 import type { TimeSignature } from '../score/parseMusicXml'
-import { latestRun, listTrainRuns, saveTrainRun, type TrainRunRecord } from '../storage/db'
+import { latestRun, listTrainRuns, type TrainRunRecord } from '../storage/db'
+import { saveTrainRunAndTake } from '../storage/upload'
 import { MASTERY_TAKES, PITCH_GATE, TIME_GATE, levelStars, qualifyingCount, unlockedThrough, type TakeScore } from '../train/mastery'
 import { afterExercise, bankFileName, exerciseFromBank } from '../train/bank'
 import { shouldAutoAdvance } from '../train/drillFeedback'
@@ -135,7 +136,7 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes,
       setReport(null)
       return true
     },
-    onDone: (summary, judgements) => {
+    onDone: (summary, judgements, _touches, take) => {
       setReport(summary)
       setReadout(readTiming(exercise.notes, judgements, timingForExercise(exercise.notes, bpm, spec.id).perfectMs))
       const accuracy = pitchAccuracy(summary)
@@ -148,7 +149,7 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes,
       if (itemId) attempted.current.add(itemId)
       const clean = accuracy >= PITCH_GATE && timing >= TIME_GATE
       setLastClean(clean)
-      void saveTrainRun({
+      void saveTrainRunAndTake(take, {
         mode,
         level: kind === 'line' ? spec.id : 0,
         createdAt: Date.now(),

@@ -3,11 +3,15 @@ interface Box {
   top: number
   bottom: number
   height: number
+  left?: number
+  right?: number
 }
 
 const EDGE = 8
 /** Breathing room above the line being followed, so its marks do not hug the top. */
 const GAP = 16
+/** How far across its line the cursor goes before the next line is scrolled into view. */
+const LOOK_AHEAD = 0.7
 
 /**
  * How much of the frame's top edge is covered by bars that stick to it, such as the
@@ -44,15 +48,22 @@ function scrollParent(element: HTMLElement | null): HTMLElement | null {
  * on OSMD internals.
  */
 export function systemBoxes(root: ParentNode): Box[] {
-  const bySystem = new Map<string, { top: number; bottom: number }>()
+  const bySystem = new Map<string, { top: number; bottom: number; left: number; right: number }>()
   for (const group of Array.from(root.querySelectorAll<SVGGElement>('[id^="osmd-staffline"]'))) {
     const match = /^osmd-staffline(\d+)-/.exec(group.id)
     if (!match) continue
     const rect = group.getBoundingClientRect()
     if (rect.height <= 0) continue
-    const current = bySystem.get(match[1]) ?? { top: Number.POSITIVE_INFINITY, bottom: Number.NEGATIVE_INFINITY }
+    const current = bySystem.get(match[1]) ?? {
+      top: Number.POSITIVE_INFINITY,
+      bottom: Number.NEGATIVE_INFINITY,
+      left: Number.POSITIVE_INFINITY,
+      right: Number.NEGATIVE_INFINITY,
+    }
     current.top = Math.min(current.top, rect.top)
     current.bottom = Math.max(current.bottom, rect.bottom)
+    current.left = Math.min(current.left, rect.left)
+    current.right = Math.max(current.right, rect.right)
     bySystem.set(match[1], current)
   }
   return [...bySystem.values()].map((line) => ({ ...line, height: line.bottom - line.top })).sort((a, b) => a.top - b.top)
@@ -111,7 +122,8 @@ const PIN_GAP = 4
 /**
  * Scroll the sheet so the line being played sits fully inside the frame. A line change jumps
  * the cursor to the next system, which lands below the visible area; the frame follows it,
- * keeping clear of the sticky bars.
+ * keeping clear of the sticky bars. Before that, once the cursor is most of the way across a
+ * line, the sheet glides up so the next line is already in view when the eyes get there.
  */
 export function scrollCursorIntoView(cursor: HTMLElement): void {
   const frame = scrollParent(cursor)
@@ -120,11 +132,29 @@ export function scrollCursorIntoView(cursor: HTMLElement): void {
   const line = systemBox(cursor) ?? cursor.getBoundingClientRect()
   const top = view.top + stickyTopInset(frame, view)
   const bottom = view.bottom - EDGE
-  // The line is already readable, so a note inside it must not drag the sheet around.
-  if (line.top >= top + EDGE && line.bottom <= bottom) return
+  if (line.top >= top + EDGE && line.bottom <= bottom) {
+    lookAhead(frame, cursor, line, top, bottom)
+    return
+  }
   const free = bottom - top
   // A line taller than the space available shows its top: the marks above the staves are
   // the ones a player reads first, and centring would cut them off.
   const gap = line.height + GAP > free ? 0 : GAP
   frame.scrollTop = Math.max(0, frame.scrollTop + line.top - top - gap)
+}
+
+/**
+ * The line being played is readable. Once the cursor is past LOOK_AHEAD of it and the next
+ * line is cut off at the bottom, glide up just enough to show the next line, but never so far
+ * that the line being played slides under the top. Earlier in the line, nothing moves.
+ */
+function lookAhead(frame: HTMLElement, cursor: HTMLElement, line: Box, top: number, bottom: number): void {
+  if (line.left == null || line.right == null || line.right <= line.left) return
+  const progress = (cursor.getBoundingClientRect().left - line.left) / (line.right - line.left)
+  if (progress < LOOK_AHEAD) return
+  const root = cursor.closest('.score-host') ?? cursor.ownerDocument.body
+  const next = systemBoxes(root).find((item) => item.top >= line.bottom - 1)
+  if (!next || next.bottom <= bottom) return
+  const shift = Math.min(next.bottom - bottom, line.top - top - GAP)
+  if (shift > 2) frame.scrollTo({ top: frame.scrollTop + shift, behavior: 'smooth' })
 }

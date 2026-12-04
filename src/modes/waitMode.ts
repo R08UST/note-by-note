@@ -40,6 +40,24 @@ function measureStarts(groups: readonly ScoreNote[][]): number[] {
   return starts
 }
 
+/** A pause this long on one attack shows the names of the notes being waited for on the sheet. */
+export const STALL_HINT_MS = 5000
+/** Sooner once a wrong key shows the player is hunting for it. */
+export const STALL_HINT_AFTER_WRONG_MS = 3500
+
+/**
+ * How long to wait on the current attack before hinting its notes.
+ * ponytail: two fixed delays picked by hand, not fitted to data; revisit once takes span several players.
+ */
+export function stallHintDelayMs(judgements: readonly Judgement[]): number {
+  for (let index = judgements.length - 1; index >= 0; index -= 1) {
+    const result = judgements[index]?.result
+    if (result === 'wrong') return STALL_HINT_AFTER_WRONG_MS
+    if (result === 'hit') break
+  }
+  return STALL_HINT_MS
+}
+
 export interface WaitModeOptions {
   /** On a wrong pitch, drop the current measure's hits and rewind to its first attack. */
   resetOnError?: boolean

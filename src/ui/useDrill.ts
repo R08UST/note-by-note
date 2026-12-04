@@ -20,6 +20,20 @@ const RESTART_QUIET_MS = 800
 export type DrillTiming = 'wait' | 'strict'
 export type DrillFlashes = Record<number, 'hit' | 'wrong' | 'miss' | 'extra'>
 
+/** One finished drill take with what a replay needs: the notes, the raw keys, and the clock they were timed on. */
+export interface DrillTake {
+  notes: ScoreNote[]
+  /** Keys as played, before `match` rewrote them: score time in strict takes, event time in wait takes. */
+  events: PlayedEvent[]
+  judgements: Judgement[]
+  summary: RunSummary
+  timing: DrillTiming
+  bpm: number
+  latencyOffsetMs: number
+  countInBeats: number
+  windows: { earlyMs: number; lateMs: number; perfectMs: number }
+}
+
 interface DrillOptions {
   /** The panel is on screen. Only then does the first key start a take. */
   active: boolean
@@ -35,7 +49,7 @@ interface DrillOptions {
   /** Rewrite a played pitch before the judge sees it. Rhythm drills use this so any key can count. */
   match: (played: number, upcoming: ScoreNote[]) => number
   /** `touches` holds one press per hit note: when, how hard, and when it came up. */
-  onDone: (summary: RunSummary, judgements: Judgement[], touches: Touch[]) => void
+  onDone: (summary: RunSummary, judgements: Judgement[], touches: Touch[], take: DrillTake) => void
   /** Called once the clock is running for a strict take, so sound can be scheduled on it. */
   onStart?: () => void
   /**
@@ -73,6 +87,8 @@ export function useDrill({
   const statusRef = useRef(status)
   const engineRef = useRef<Engine | null>(null)
   const judgementsRef = useRef<Judgement[]>([])
+  const eventsRef = useRef<PlayedEvent[]>([])
+  const windowsRef = useRef({ earlyMs: 0, lateMs: 0, perfectMs: 80 })
   const touchesRef = useRef<Touch[]>([])
   const downRef = useRef<Map<number, Touch>>(new Map())
   const rafRef = useRef(0)
@@ -170,13 +186,38 @@ export function useDrill({
     engineRef.current = null
     finishedAtRef.current = performance.now()
     setRunStatus('finished')
-    if (reason === 'done') onDoneRef.current(report, judgementsRef.current, touchesRef.current)
+    if (reason === 'done') {
+      const run = runRef.current
+      onDoneRef.current(report, judgementsRef.current, touchesRef.current, {
+        notes: run.notes,
+        events: eventsRef.current,
+        judgements: judgementsRef.current,
+        summary: report,
+        timing: run.timing,
+        bpm: run.bpm,
+        latencyOffsetMs: run.latencyOffsetMs,
+        countInBeats: run.timing === 'strict' ? run.countIn : 0,
+        windows: windowsRef.current,
+      })
+    }
   }
 
   const finishRef = useRef(finish)
   finishRef.current = finish
 
   const push = useCallback((event: PlayedEvent) => {
+    if (statusRef.current === 'playing' || statusRef.current === 'countin') {
+      // Kept for analysis on the take's own clock, including releases and keys the judge skips.
+      const strict = runRef.current.timing === 'strict'
+      const clockMs = strict
+        ? toScoreTimeMs(
+            mapPerformanceToTransportMs({ eventPerformanceMs: event.timeMs, performanceNowMs: performance.now(), transportSeconds: transportSeconds() }),
+            runRef.current.countIn,
+            runRef.current.bpm,
+          )
+        : event.timeMs
+      eventsRef.current.push({ ...event, timeMs: clockMs })
+    }
     if (event.type === 'off') {
       const touch = downRef.current.get(event.pitch)
       if (touch && touch.offMs == null) touch.offMs = event.timeMs
@@ -265,6 +306,7 @@ export function useDrill({
     rafRef.current = 0
     clearFlashes()
     judgementsRef.current = []
+    eventsRef.current = []
     touchesRef.current = []
     downRef.current = new Map()
     setJudgements([])
@@ -272,6 +314,7 @@ export function useDrill({
     setSummary(null)
     const windows = timingForExercise(notes, bpm, level)
     perfectRef.current = windows.perfectMs
+    windowsRef.current = windows
     setPerfectMs(windows.perfectMs)
     const barBeats = quarterBeatsPerMeasure(time)
     const countIn = barBeats * countInBars

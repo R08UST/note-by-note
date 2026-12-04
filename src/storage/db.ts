@@ -35,6 +35,8 @@ export interface SettingsRecord {
   resetOnError?: boolean
   /** Practice counts the strikes printed marks imply, not just the noteheads. Default off. */
   honorMarks?: boolean
+  /** Wait mode: a long pause on one attack writes its note names on the sheet. Default on. */
+  stallHints?: boolean
 }
 
 export interface RunRecord {
@@ -165,6 +167,24 @@ export interface TakeRecord {
   /** What the player was shown, so advice can later be checked against what came next. */
   summary: RunSummary
   weakSpots: WeakSpot[]
+  /** Sustain pedal changes on the same clock as `events`. Only a MIDI keyboard sends them. */
+  pedal?: { timeMs: number; down: boolean }[]
+  /** What else was going on, so its effect on the result can be checked later. */
+  context?: TakeContext
+  /** A 训练 drill rather than a library piece: which drill, level and 题库 item it was. */
+  train?: Pick<TrainRunRecord, 'mode' | 'level' | 'itemId' | 'seed' | 'firstAttempt' | 'curriculum'>
+}
+
+export interface TakeContext {
+  /** The passage, hands and mode were the coach's plan, unchanged. */
+  fromPlan: boolean
+  /** Milliseconds since this piece's demo last played, or null when it has not played since the piece was opened. */
+  demoAgoMs: number | null
+  /** Wait mode: whether note names show after a long pause, and how often they showed in this take. */
+  stallHints: boolean
+  hintsShown: number
+  /** The other hand played along. */
+  accompany: boolean
 }
 
 class PracticeDB extends Dexie {

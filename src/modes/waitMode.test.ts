@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ScoreNote } from '../judge/types'
 import { markNotes } from './marks'
-import { WaitMode } from './waitMode'
+import { STALL_HINT_AFTER_WRONG_MS, STALL_HINT_MS, WaitMode, stallHintDelayMs } from './waitMode'
 
 function note(partial: Partial<ScoreNote> & Pick<ScoreNote, 'id' | 'pitch' | 'beat'>): ScoreNote {
   return { duration: 1, hand: 'R', measure: 1, ...partial }
@@ -413,5 +413,16 @@ describe('WaitMode with printed ornaments', () => {
     engine.push(on(70))
     expect(engine.cursorBeat()).toBe(4)
     expect(engine.currentNotes().map((item) => item.id)).toEqual(['m2a~m0'])
+  })
+})
+
+describe('stall hint delay', () => {
+  it('waits the full pause on a fresh attack', () => {
+    expect(stallHintDelayMs([])).toBe(STALL_HINT_MS)
+    expect(stallHintDelayMs([{ pitch: 60, result: 'wrong' }, { noteId: 'a', pitch: 62, result: 'hit' }])).toBe(STALL_HINT_MS)
+  })
+
+  it('hints sooner once a wrong key was tried since the last hit', () => {
+    expect(stallHintDelayMs([{ noteId: 'a', pitch: 62, result: 'hit' }, { pitch: 61, result: 'wrong' }])).toBe(STALL_HINT_AFTER_WRONG_MS)
   })
 })

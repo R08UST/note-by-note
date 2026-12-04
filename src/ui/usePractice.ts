@@ -12,7 +12,7 @@ import { analyzeFreeTempo, estimateRecentBpm } from '../report/freeTempo'
 import { summarize, type RunSummary } from '../report/summary'
 import type { TimeSignature, TimeSignatureChange } from '../score/parseMusicXml'
 import { quarterBeatsPerMeasureAt } from '../score/parseMusicXml'
-import { recentRuns, saveRun, type RunRecord, type TakeRecord } from '../storage/db'
+import { recentRuns, saveRun, type RunRecord, type TakeContext, type TakeRecord } from '../storage/db'
 import { sendTake } from '../storage/upload'
 import { findWeakSpots } from '../report/weakSpots'
 
@@ -64,6 +64,8 @@ interface PracticeOptions {
   expression?: Expression
   /** Asked when the first written note is played while idle. False keeps that key from starting a take. */
   allowAutoStart?: () => boolean
+  /** Asked as each take is sent: what the app around the take was doing. */
+  takeContext?: () => Pick<TakeContext, 'fromPlan' | 'demoAgoMs' | 'stallHints'>
 }
 
 type Engine = WaitMode | FreeMode | RhythmMode
@@ -97,6 +99,7 @@ export function usePractice({
   honorMarks = false,
   expression,
   allowAutoStart = () => true,
+  takeContext,
 }: PracticeOptions) {
   const [status, setStatus] = useState<RunStatus>('idle')
   const [pressed, setPressed] = useState<Set<number>>(() => new Set())
@@ -115,6 +118,8 @@ export function usePractice({
   const judgementsRef = useRef<Judgement[]>([])
   /** Raw key events of the running take, on the engine's clock. */
   const eventsRef = useRef<PlayedEvent[]>([])
+  const pedalRef = useRef<{ timeMs: number; down: boolean }[]>([])
+  const hintsRef = useRef(0)
   /** Settings of the running take, fixed when it launched. */
   const takeRef = useRef<Omit<TakeRecord, 'v' | 'id' | 'device' | 'name' | 'build' | 'createdAt' | 'end' | 'pass' | 'events' | 'judgements' | 'summary' | 'weakSpots'> | null>(null)
   const finishingRef = useRef(false)
@@ -155,8 +160,9 @@ export function usePractice({
     onGrow,
     resetOnError,
     honorMarks,
+    takeContext,
   })
-  optionsRef.current = { notes, pieceId, pieceTitle, bpm, hands, mode, latencyOffsetMs, timeSignature, timeSignatures, loop, span, loopLimit, ramp, onRamp, onGrow, resetOnError, honorMarks }
+  optionsRef.current = { notes, pieceId, pieceTitle, bpm, hands, mode, latencyOffsetMs, timeSignature, timeSignatures, loop, span, loopLimit, ramp, onRamp, onGrow, resetOnError, honorMarks, takeContext }
   const startRef = useRef<(keepPasses?: boolean) => Promise<void>>(async () => {})
   const launchRef = useRef<(keepPasses: boolean, seamless: boolean) => Promise<void>>(async () => {})
   const runIdRef = useRef(0)
@@ -201,6 +207,8 @@ export function usePractice({
     }
     for (const item of items) {
       if (item.noteId) scoreRef.current?.colorNote(item.noteId, scoreColor(item))
+      // Before the line moves on, so the ghost lands on the attack the key was meant for.
+      if (item.result === 'wrong') scoreRef.current?.ghost?.(item.pitch)
       setFlashes((prev) => ({ ...prev, [item.pitch]: item.result }))
       const timer = window.setTimeout(() => {
         setFlashes((prev) => {
@@ -241,6 +249,7 @@ export function usePractice({
     if (statusRef.current === 'idle' || statusRef.current === 'finished') return
     finishingRef.current = true
     const engine = engineRef.current
+    const accompanied = accompanyStop.current != null
     if (engine && runRef.current.mode === 'rhythm') {
       const now = toScoreTimeMs(transportSeconds() * 1000, runRef.current.countInBeats, runRef.current.bpm)
       const flushed =
@@ -275,6 +284,15 @@ export function usePractice({
         judgements: judgementsRef.current,
         summary: report,
         weakSpots: weak,
+        ...(pedalRef.current.length > 0 && { pedal: pedalRef.current }),
+        context: {
+          fromPlan: false,
+          demoAgoMs: null,
+          stallHints: false,
+          ...options.takeContext?.(),
+          hintsShown: hintsRef.current,
+          accompany: accompanied,
+        },
       })
     }
     if (continuing) {
@@ -405,6 +423,27 @@ export function usePractice({
     onInputRef.current(event)
   }, [])
 
+  /** Sustain pedal from a MIDI keyboard, kept on the same clock as the keys for later analysis. */
+  const handlePedal = useCallback((down: boolean, timeMs: number) => {
+    if (statusRef.current !== 'playing' && statusRef.current !== 'countin') return
+    const run = runRef.current
+    // The same clock the keys are recorded on: score time in rhythm mode, event time otherwise.
+    const scoreMs =
+      run.mode === 'rhythm'
+        ? toScoreTimeMs(
+            mapPerformanceToTransportMs({ eventPerformanceMs: timeMs, performanceNowMs: performance.now(), transportSeconds: transportSeconds() }),
+            run.countInBeats,
+            run.bpm,
+          )
+        : timeMs
+    pedalRef.current.push({ timeMs: scoreMs, down })
+  }, [])
+
+  /** The sheet showed note names after a long pause. */
+  const countHint = useCallback(() => {
+    hintsRef.current += 1
+  }, [])
+
   useEffect(() => {
     if (!listenKeyboard || !keyboardEnabled) return
     const down = (event: KeyboardEvent) => {
@@ -415,19 +454,19 @@ export function usePractice({
       event.preventDefault()
       if (heldKeys.current.has(event.code)) return
       heldKeys.current.add(event.code)
-      handleInput({ pitch, velocity: 96, timeMs: performance.now(), type: 'on' })
+      handleInput({ pitch, velocity: 96, timeMs: performance.now(), type: 'on', source: 'keys' })
     }
     const up = (event: KeyboardEvent) => {
       if (!heldKeys.current.has(event.code)) return
       heldKeys.current.delete(event.code)
       const pitch = pitchForCode(event.code)
       if (pitch == null) return
-      handleInput({ pitch, velocity: 0, timeMs: performance.now(), type: 'off' })
+      handleInput({ pitch, velocity: 0, timeMs: performance.now(), type: 'off', source: 'keys' })
     }
     const blur = () => {
       for (const code of heldKeys.current) {
         const pitch = pitchForCode(code)
-        if (pitch != null) handleInput({ pitch, velocity: 0, timeMs: performance.now(), type: 'off' })
+        if (pitch != null) handleInput({ pitch, velocity: 0, timeMs: performance.now(), type: 'off', source: 'keys' })
       }
       heldKeys.current.clear()
     }
@@ -506,6 +545,8 @@ export function usePractice({
     setFlashes({})
     judgementsRef.current = []
     eventsRef.current = []
+    pedalRef.current = []
+    hintsRef.current = 0
     setJudgements([])
     if (!seamless) setSummary(null)
     setLast(null)
@@ -669,6 +710,8 @@ export function usePractice({
     previous: history[0] ?? null,
     history,
     handleInput,
+    handlePedal,
+    countHint,
     start,
     seek,
     stop,

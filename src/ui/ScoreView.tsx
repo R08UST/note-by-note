@@ -7,12 +7,18 @@ import { mapNotesToHeads, UNDRAWN_MEASURE } from '../score/mapNotes'
 import { markNotes } from '../modes/marks'
 import { collectHeads, measureNumbering, type OsmdMeasure } from '../score/osmdHeads'
 import { normalizeForOsmd } from '../score/mxl'
+import { ledgerLines, lineFor } from '../score/ghostLine'
+import { noteName } from '../score/pitch'
 import { pinLineToTop, scrollCursorIntoView, systemBoxes, twoLineHeight } from './scoreScroll'
 
 export interface ScoreHandle {
   prepare(hands: HandSelection, beat: number): void
   setBeat(beat: number, target?: CursorTarget): void
   colorNote(noteId: string, color: string): void
+  /** Flash a faint notehead where a wrong key would be written, at the attack the cursor stands on. */
+  ghost?(pitch: number): void
+  /** Write the names of these notes beside their heads, or clear them with null. */
+  hint?(noteIds: readonly string[] | null): void
 }
 
 /** Where the line should stand when the note being waited for is a printed grace note. */
@@ -58,6 +64,8 @@ interface Entry {
   gnotes: GraphicalNote[]
   hand: Hand
   beat: number
+  pitch: number
+  measure: number
   /** For a grace strike, the written note it decorates. */
   anchorBeat?: number
 }
@@ -90,6 +98,81 @@ function placeCursorOnGrace(image: HTMLElement, gnote: GraphicalNote) {
   const left = Number.parseFloat(image.style.left)
   if (!Number.isFinite(left) || dx === 0) return
   image.style.left = `${left + dx}px`
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg'
+/** How long a wrong key's ghost stays on the sheet. Its fade is in index.css. */
+const GHOST_MS = 1000
+/** Semitone of each NoteEnum letter, in letter order C D E F G A B. */
+const LETTER_SEMITONE = [0, 2, 4, 5, 7, 9, 11]
+
+interface VfStave {
+  getYForNote(line: number): number
+  getSpacingBetweenLines?(): number
+}
+
+interface DrawnHead {
+  svg: SVGSVGElement
+  /** Centre of the head, in the sheet's own units. */
+  x: number
+  stave: VfStave
+  /** VexFlow notehead line: staff lines are 1 (bottom) to 5 (top). */
+  line: number
+  /** Printed letter, 0 = C ... 6 = B. */
+  letter: number
+  fifths: number
+  /** Distance between staff lines. */
+  space: number
+}
+
+/** Where a note's head is drawn, read from the VexFlow note OSMD keeps on it. Null when that is not there. */
+function drawnHead(gnote: GraphicalNote): DrawnHead | null {
+  const vf = gnote as unknown as {
+    vfnote?: [{ getStave?: () => VfStave | undefined }, number]
+    vfnoteIndex?: number
+    notehead?: () => { line: number }
+    getNoteheadSVGs?: () => Element[]
+    sourceNote?: { Pitch?: { FundamentalNote: number }; SourceMeasure?: { getKeyInstruction?: (staff: number) => { Key: number } | undefined } }
+  }
+  try {
+    const stave = vf.vfnote?.[0]?.getStave?.()
+    const line = vf.notehead?.().line
+    const heads = vf.getNoteheadSVGs?.() ?? []
+    const head = (heads[vf.vfnoteIndex ?? 0] ?? heads[0]) as SVGGraphicsElement | undefined
+    const letter = LETTER_SEMITONE.indexOf(vf.sourceNote?.Pitch?.FundamentalNote ?? -1)
+    if (!stave || line == null || !head?.ownerSVGElement || typeof head.getBBox !== 'function' || letter < 0) return null
+    const box = head.getBBox()
+    return {
+      svg: head.ownerSVGElement,
+      x: box.x + box.width / 2,
+      stave,
+      line,
+      letter,
+      fifths: vf.sourceNote?.SourceMeasure?.getKeyInstruction?.(0)?.Key ?? 0,
+      space: stave.getSpacingBetweenLines?.() ?? 10,
+    }
+  } catch {
+    return null
+  }
+}
+
+function svgElement(name: string, attributes: Record<string, number | string>): SVGElement {
+  const element = document.createElementNS(SVG_NS, name)
+  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, String(value))
+  return element
+}
+
+/** A faint head with its ledger lines, on the sheet layer, gone after GHOST_MS. It is not a drawn note, so the note mapping never sees it. */
+function drawGhost(anchor: DrawnHead, x: number, line: number) {
+  const { stave, space } = anchor
+  const group = svgElement('g', { class: 'ghost-note', 'aria-hidden': 'true' })
+  for (const ledger of ledgerLines(line)) {
+    const y = stave.getYForNote(ledger)
+    group.appendChild(svgElement('line', { x1: x - space, x2: x + space, y1: y, y2: y }))
+  }
+  group.appendChild(svgElement('ellipse', { cx: x, cy: stave.getYForNote(line), rx: space * 0.62, ry: space * 0.45 }))
+  anchor.svg.appendChild(group)
+  window.setTimeout(() => group.remove(), GHOST_MS)
 }
 
 /** How long a finger holds a bar before dragging selects bars instead of scrolling. */
@@ -251,6 +334,38 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
         noteElement(gnote)?.classList.add('is-colored')
       }
     },
+    ghost(pitch) {
+      const beat = beatRef.current
+      if (beat == null) return
+      const onset = (entry: Entry) => entry.anchorBeat ?? entry.beat
+      const entries = [...entriesRef.current.values()]
+      const here = entries.find((entry) => Math.abs(onset(entry) - beat) < 1e-3)
+      if (!here) return
+      // Measure from the closest pitch already reached in this bar, so the ghost sits on the nearer staff.
+      const anchor = entries
+        .filter((entry) => entry.measure === here.measure && onset(entry) <= beat + 1e-3)
+        .reduce((best, entry) => (Math.abs(entry.pitch - pitch) < Math.abs(best.pitch - pitch) ? entry : best), here)
+      const head = drawnHead(anchor.gnotes[0])
+      const column = Math.abs(onset(anchor) - beat) < 1e-3 ? head : drawnHead(here.gnotes[0])
+      if (!head || !column) return
+      drawGhost(head, column.x, lineFor({ line: head.line, pitch: anchor.pitch, letter: head.letter }, pitch, head.fifths))
+    },
+    hint(noteIds) {
+      for (const old of hostRef.current?.querySelectorAll('.stall-hint') ?? []) old.remove()
+      for (const id of noteIds ?? []) {
+        const entry = entriesRef.current.get(id)
+        const head = entry ? drawnHead(entry.gnotes[0]) : null
+        if (!entry || !head) continue
+        const label = svgElement('text', {
+          class: 'stall-hint',
+          x: head.x + head.space * 1.1,
+          y: head.stave.getYForNote(head.line) + head.space * 0.4,
+          'font-size': head.space * 1.2,
+        })
+        label.textContent = noteName(entry.pitch)
+        head.svg.appendChild(label)
+      }
+    },
   }))
 
   useEffect(() => {
@@ -346,7 +461,7 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
             if (gnotes.length === 0) continue
             const note = drawnNotes.find((item) => item.id === id)
             const beat = note?.beat ?? 0
-            entries.set(id, { gnotes, hand: note?.hand ?? 'R', beat, ...(note?.anchorBeat != null && { anchorBeat: note.anchorBeat }) })
+            entries.set(id, { gnotes, hand: note?.hand ?? 'R', beat, pitch: note?.pitch ?? 0, measure: note?.measure ?? 0, ...(note?.anchorBeat != null && { anchorBeat: note.anchorBeat }) })
             const primary = collected.graphics.get(keys[0])
             if (!primary) continue
             // A grace head is drawn in its written note's column, so the step keeps the

@@ -1,4 +1,5 @@
-import { db, type TakeRecord } from './db'
+import type { DrillTake } from '../ui/useDrill'
+import { db, saveTrainRun, type TakeRecord, type TrainRunRecord } from './db'
 
 /** Practice takes go to the site's own collector. It only accepts writes. */
 const ENDPOINT = 'api/takes'
@@ -92,6 +93,49 @@ export async function sendTake(take: Omit<TakeRecord, 'v' | 'id' | 'device' | 'n
     return
   }
   await flushOutbox()
+}
+
+/**
+ * Queue a finished 训练 drill as a take, beside the local record of it. The piece id starts with
+ * `train:` and names the 题库 item, so drills and library pieces can be told apart.
+ */
+function sendTrainTake(run: Omit<TrainRunRecord, 'id'>, take: DrillTake): Promise<void> {
+  const beats = take.notes.map((note) => note.beat)
+  return sendTake({
+    pieceId: `train:${run.itemId ?? `${run.mode}-${run.level}-${run.seed ?? 0}`}`,
+    mode: take.timing === 'strict' ? 'rhythm' : 'wait',
+    bpm: take.bpm,
+    hands: run.hand ?? 'both',
+    latencyOffsetMs: take.latencyOffsetMs,
+    resetOnError: false,
+    honorMarks: false,
+    span: beats.length > 0 ? { startBeat: Math.min(...beats), endBeat: Math.max(...beats) } : { startBeat: 0, endBeat: 0 },
+    originBeat: 0,
+    countInBeats: take.countInBeats,
+    windows: take.windows,
+    end: 'done',
+    pass: 0,
+    notes: take.notes,
+    events: take.events,
+    judgements: take.judgements,
+    summary: take.summary,
+    weakSpots: [],
+    createdAt: run.createdAt,
+    train: {
+      mode: run.mode,
+      level: run.level,
+      ...(run.itemId != null && { itemId: run.itemId }),
+      ...(run.seed != null && { seed: run.seed }),
+      ...(run.firstAttempt != null && { firstAttempt: run.firstAttempt }),
+      ...(run.curriculum != null && { curriculum: run.curriculum }),
+    },
+  })
+}
+
+/** Save a finished drill locally, and queue its take for the collector. */
+export function saveTrainRunAndTake(take: DrillTake, run: Omit<TrainRunRecord, 'id'>): Promise<void> {
+  void sendTrainTake(run, take)
+  return saveTrainRun(run)
 }
 
 /** Ask the browser not to clear this site's storage under pressure. */

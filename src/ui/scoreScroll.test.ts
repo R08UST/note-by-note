@@ -1,22 +1,22 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { scrollCursorIntoView, stickyTopInset, systemBox, twoLineHeight } from './scoreScroll'
 
-function rect(top: number, height: number) {
+function rect(top: number, height: number, left = 0) {
   return {
     top,
     bottom: top + height,
     height,
-    left: 0,
+    left,
     right: 100,
-    width: 100,
-    x: 0,
+    width: 100 - left,
+    x: left,
     y: top,
     toJSON: () => ({}),
   } as DOMRect
 }
 
-function stub(element: HTMLElement, top: number, height: number) {
-  element.getBoundingClientRect = () => rect(top, height)
+function stub(element: HTMLElement, top: number, height: number, left = 0) {
+  element.getBoundingClientRect = () => rect(top, height, left)
   return element
 }
 
@@ -132,7 +132,7 @@ describe('score scroll', () => {
     staffline(host, 1, 0, 620, 172)
     // The cursor spans only the staves, so fingering and dynamics sit outside it.
     stub(cursor, 284, 215)
-    expect(systemBox(cursor)).toEqual({ top: 186, bottom: 560, height: 374 })
+    expect(systemBox(cursor)).toEqual({ top: 186, bottom: 560, height: 374, left: 0, right: 100 })
   })
 
   it('scrolls to the top of the whole line so the marks above the staves stay visible', () => {
@@ -152,7 +152,42 @@ describe('score scroll', () => {
     staffline(host, 1, 0, 500, 200)
     staffline(host, 1, 1, 560, 200)
     stub(cursor, 520, 180)
-    expect(systemBox(cursor)).toEqual({ top: 500, bottom: 760, height: 260 })
+    expect(systemBox(cursor)).toEqual({ top: 500, bottom: 760, height: 260, left: 0, right: 100 })
+  })
+
+  it('glides the next line into view once the cursor is most of the way across the line', () => {
+    const { frame, host, cursor } = build({ scrollTop: 200, meta: 30 })
+    staffline(host, 0, 0, 100, 150)
+    staffline(host, 1, 0, 270, 150)
+    const glide = vi.fn()
+    frame.scrollTo = glide as typeof frame.scrollTo
+    stub(cursor, 120, 100, 80)
+    scrollCursorIntoView(cursor)
+    // The next line ends at 420, past the frame's 392 bottom, so the sheet moves up 28.
+    expect(glide).toHaveBeenCalledWith({ top: 228, behavior: 'smooth' })
+  })
+
+  it('leaves the sheet still until the cursor is far enough across the line', () => {
+    const { frame, host, cursor } = build({ scrollTop: 200, meta: 30 })
+    staffline(host, 0, 0, 100, 150)
+    staffline(host, 1, 0, 270, 150)
+    const glide = vi.fn()
+    frame.scrollTo = glide as typeof frame.scrollTo
+    stub(cursor, 120, 100, 50)
+    scrollCursorIntoView(cursor)
+    expect(glide).not.toHaveBeenCalled()
+  })
+
+  it('never looks ahead so far that the line being played slides under the top', () => {
+    const { frame, host, cursor } = build({ scrollTop: 200, meta: 30 })
+    staffline(host, 0, 0, 60, 150)
+    staffline(host, 1, 0, 240, 300)
+    const glide = vi.fn()
+    frame.scrollTo = glide as typeof frame.scrollTo
+    stub(cursor, 80, 100, 90)
+    scrollCursorIntoView(cursor)
+    // The line being played may only rise to 30 + 16 = 46, so 14 px, not the 148 the next line wants.
+    expect(glide).toHaveBeenCalledWith({ top: 214, behavior: 'smooth' })
   })
 
   it('falls back to the cursor when no systems are drawn', () => {

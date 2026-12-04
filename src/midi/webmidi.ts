@@ -71,7 +71,7 @@ export const ALL_INPUTS = '*'
 export function attachInput(
   id: string,
   onEvent: MidiNoteHandler,
-  onSustain?: (down: boolean) => void,
+  onSustain?: (down: boolean, timeMs: number) => void,
 ): () => void {
   if (id === ALL_INPUTS) {
     const keep = createPortDeduper()
@@ -90,7 +90,7 @@ export function attachInput(
 function attachOne(
   input: Input,
   onEvent: MidiNoteHandler,
-  onSustain?: (down: boolean) => void,
+  onSustain?: (down: boolean, timeMs: number) => void,
 ): () => void {
 
   const noteOn = (event: NoteMessageEvent) => {
@@ -101,6 +101,7 @@ function attachOne(
       velocity,
       timeMs: event.timestamp,
       type,
+      source: 'midi',
     }, input.name || 'MIDI keyboard')
   }
   const noteOff = (event: NoteMessageEvent) => {
@@ -109,12 +110,13 @@ function attachOne(
       velocity: velocityOf(event.note.rawRelease, event.note.release),
       timeMs: event.timestamp,
       type: 'off',
+      source: 'midi',
     }, input.name || 'MIDI keyboard')
   }
 
-  const sustain = (event: { controller: { number: number }; rawValue?: number }) => {
+  const sustain = (event: { controller: { number: number }; rawValue?: number; timestamp: number }) => {
     if (event.controller.number !== 64) return
-    onSustain?.((event.rawValue ?? 0) >= 64)
+    onSustain?.((event.rawValue ?? 0) >= 64, event.timestamp)
   }
   input.addListener('noteon', noteOn)
   input.addListener('noteoff', noteOff)

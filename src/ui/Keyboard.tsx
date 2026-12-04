@@ -61,7 +61,7 @@ export function Keyboard({ low, high, pressed, flashes, targets, hints, hands = 
   const hintSet = new Set(hints)
 
   const emit = (pitch: number, type: 'on' | 'off') => {
-    onEvent({ pitch, velocity: type === 'on' ? 100 : 0, timeMs: performance.now(), type })
+    onEvent({ pitch, velocity: type === 'on' ? 100 : 0, timeMs: performance.now(), type, source: 'screen' })
   }
 
   const press = (pitch: number, event: PointerEvent<HTMLButtonElement>) => {
