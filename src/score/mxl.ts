@@ -282,10 +282,40 @@ function rescaleRoundedTuplets(xml: string): string {
   return /<part\b/.test(xml) ? xml.replace(/<part\b[^>]*>[\s\S]*?<\/part>/g, rewritePart) : rewritePart(xml)
 }
 
-export async function readScoreFile(file: File): Promise<string> {
+/** File extensions handled natively by `scoredit.loadScore` (converted to MusicXML). */
+const SCOREDIT_SCORE_EXTENSIONS = ['.mscz', '.mscx', '.abc'] as const
+
+/** True for score formats `readScoreFile` converts to MusicXML directly without OMR. */
+export function isDirectScoreFileName(name: string): boolean {
+  const lower = name.toLowerCase()
+  return (
+    lower.endsWith('.musicxml') ||
+    lower.endsWith('.xml') ||
+    lower.endsWith('.mxl') ||
+    SCOREDIT_SCORE_EXTENSIONS.some((ext) => lower.endsWith(ext))
+  )
+}
+
+export interface ScoreditLoaderApi {
+  loadScore(bytes: Uint8Array): { score: { serialize(): string } }
+}
+
+async function defaultScoreditLoader(): Promise<ScoreditLoaderApi> {
+  return (await import('scoredit')) as unknown as ScoreditLoaderApi
+}
+
+export async function readScoreFile(
+  file: File,
+  options: { scoreditLoader?: () => Promise<ScoreditLoaderApi> } = {},
+): Promise<string> {
   const name = file.name.toLowerCase()
   if (name.endsWith('.mxl')) {
     return unpackMxl(new Uint8Array(await file.arrayBuffer()))
+  }
+  if (SCOREDIT_SCORE_EXTENSIONS.some((ext) => name.endsWith(ext))) {
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    const { loadScore } = await (options.scoreditLoader ?? defaultScoreditLoader)()
+    return loadScore(bytes).score.serialize()
   }
   return file.text()
 }

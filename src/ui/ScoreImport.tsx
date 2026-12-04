@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { openSession, readFile } from '../omr/session'
-import { tryReadVectorPdf } from '../omr/vectorPdf'
-import { readScoreFile } from '../score/mxl'
+import { probeOmrFile, tryReadVectorPdf } from '../omr/vectorPdf'
+import { isDirectScoreFileName, readScoreFile } from '../score/mxl'
 import { defaultHands, inspectMidi, midiToMusicXml, type MidiOverview } from '../score/midiScore'
 import { assertPlayableMusicXml, exportScoresZip, readScoresZip } from '../score/scoreBackup'
 import { saveUserScore, updateUserScore, type SavedScore } from '../storage/db'
@@ -97,7 +97,7 @@ export function ScoreImport({ scores, onSaved, onClose, initialFiles }: ScoreImp
       if (id == null) throw new Error('没有写进本机曲库。')
       return
     }
-    throw new Error('只接受 MusicXML、MIDI、PDF 或图片。')
+    throw new Error('只接受 MusicXML、MuseScore（.mscz/.mscx）、ABC、MIDI、PDF 或图片。')
   }
 
   const midiWait = useRef<{
@@ -164,14 +164,14 @@ export function ScoreImport({ scores, onSaved, onClose, initialFiles }: ScoreImp
           enqueue([...event.dataTransfer.files])
         }}
       >
-        <p>把 MusicXML、MIDI、PDF 或图片拖到这里。</p>
+        <p>把 MusicXML、MuseScore（.mscz/.mscx）、ABC、MIDI、PDF 或图片拖到这里。</p>
         <label className="button ghost file-label">
           选择文件
           <input
             ref={inputRef}
             type="file"
             multiple
-            accept=".musicxml,.xml,.mxl,.mid,.midi,application/pdf,.pdf,image/png,image/jpeg,.png,.jpg,.jpeg"
+            accept=".musicxml,.xml,.mxl,.mscz,.mscx,.abc,.mid,.midi,application/pdf,.pdf,image/png,image/jpeg,.png,.jpg,.jpeg"
             onChange={(event) => {
               enqueue([...(event.target.files ?? [])])
               event.target.value = ''
@@ -262,7 +262,7 @@ export function ScoreImport({ scores, onSaved, onClose, initialFiles }: ScoreImp
 }
 
 function isScore(name: string): boolean {
-  return name.endsWith('.musicxml') || name.endsWith('.xml') || name.endsWith('.mxl')
+  return isDirectScoreFileName(name)
 }
 
 function isPicture(file: File): boolean {
@@ -271,9 +271,11 @@ function isPicture(file: File): boolean {
 }
 
 /**
- * A picture or a PDF read by homr, with the chord and title text on: the
- * import is the one place a musician hands over a score and expects its name
- * back, so this is where the OCR is always worth its six seconds a page.
+ * A picture or a PDF read into MusicXML:
+ * - Path A (vector PDF): zero-model conversion via scoredit.
+ * - Path B (PDF with native text layer): skips the 32 MB RapidOCR download and
+ *   reads title/tempo/dynamics from pdf.js while homr reads the notes.
+ * - Path C (scanned PDF or photo): homr with visual OCR enabled.
  */
 async function recognizeFile(file: File, progress: (detail: string) => void): Promise<string> {
   progress('正在检查文件类型…')
@@ -284,11 +286,13 @@ async function recognizeFile(file: File, progress: (detail: string) => void): Pr
     progress(vector.app ? `矢量直解完成（${vector.app}）` : '矢量直解完成')
     return vector.musicXml
   }
-  progress('正在准备识谱模型…')
-  const session = await openSession({ ocr: true })
+  const probe = await probeOmrFile(file, { renderThumb: false })
+  const needsVisualOcr = probe.channel !== 'pdf-text-hybrid'
+  progress(needsVisualOcr ? '正在准备识谱模型…' : '检测到 PDF 矢量文本层，跳过文字模型，正在准备识谱模型…')
+  const session = await openSession({ ocr: needsVisualOcr })
   try {
     const result = await readFile(session.recognizer, file, {
-      ocr: true,
+      ocr: needsVisualOcr,
       onProgress: (progress2) => progress(progress2.pages > 1 ? `第 ${progress2.page} / ${progress2.pages} 页` : progress2.stage),
     })
     return result.musicXml

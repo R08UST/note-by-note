@@ -891,6 +891,79 @@ input[type="range"] {
 .page-thumbs label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: var(--font-xs); }
 .page-times { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 
+.omr-thumb-card { display: flex; flex-direction: column; gap: 6px; min-width: 132px; max-width: 168px; }
+.omr-thumb-placeholder {
+  width: 120px;
+  height: 156px;
+  border-radius: 8px;
+  background: var(--bg-sunken);
+  color: var(--muted);
+  font-size: var(--font-xs);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 8px;
+}
+.omr-badge {
+  display: inline-block;
+  align-self: flex-start;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  line-height: 1.3;
+  background: var(--bg-sunken);
+  color: var(--muted);
+}
+.omr-badge.is-vector-score { background: rgba(46, 138, 87, 0.14); color: #246b45; }
+.omr-badge.is-pdf-text-hybrid { background: rgba(180, 120, 30, 0.14); color: var(--amber); }
+.omr-pdf-pages { display: flex; flex-direction: column; gap: 2px; font-size: var(--font-xs); color: var(--muted); }
+.omr-pdf-pages input {
+  width: 120px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.15));
+  background: var(--bg-elevated, white);
+  color: var(--ink);
+  font-size: var(--font-xs);
+}
+.omr-suspect-box { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.omr-bar-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.omr-bar-chip {
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.16));
+  background: var(--bg-sunken);
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: var(--font-xs);
+  cursor: pointer;
+}
+.omr-bar-chip.is-active {
+  background: var(--amber);
+  color: white;
+  border-color: var(--amber);
+}
+.omr-source-crop {
+  margin: 0;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--bg-sunken);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.omr-source-crop figcaption { font-size: var(--font-xs); color: var(--muted); }
+.omr-source-crop img { max-width: 100%; max-height: 220px; object-fit: contain; border-radius: 6px; background: white; }
+.omr-editor-wrap { display: flex; flex-direction: column; gap: 8px; }
+.omr-editor-host {
+  height: 58vh;
+  min-height: 360px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: white;
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+}
+
 .app.is-practicing .tab-panel:not(.is-stashed) { overflow: hidden; }
 .app.is-practicing .practice-layout.has-piece { display: flex; flex-direction: column; min-height: 0; }
 .app.is-practicing .practice-layout.has-piece.picker-open {

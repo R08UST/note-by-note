@@ -10,6 +10,7 @@
 import type { PixelBytes } from './pageGeometry'
 import type { RasterImage } from './pageImage'
 import { pdfRenderScale } from './pageGeometry'
+import { extractPdfTextLayer, type PdfPageTextLayer, type RawPdfTextItem } from './pdfTextLayer'
 
 /** A4 width in points. A PDF whose pages do not report a width is laid out as A4. */
 const A4_WIDTH_POINTS = 595
@@ -28,6 +29,10 @@ export interface PdfDocument {
   readonly pageCount: number
   /** A whole page as pixels and as a PNG. */
   render: (pageIndex: number) => Promise<RenderedPage>
+  /** Render a small thumbnail URL directly at thumbnail scale without allocating a 1920 px page. */
+  renderThumb: (pageIndex: number, maxWidth?: number) => Promise<string>
+  /** Read the native vector text layer of a page without rendering pixels. */
+  textLayer: (pageIndex: number) => Promise<PdfPageTextLayer>
 }
 
 async function loadPdf() {
@@ -93,6 +98,40 @@ export async function openPdf(file: File): Promise<PdfDocument> {
       const context = canvas.getContext('2d')
       if (!context) throw new Error('这个浏览器画不出 PDF 页面。')
       return { image: rasterOf(context, canvas.width, canvas.height), png: await toPng(canvas) }
+    },
+    renderThumb: async (pageIndex: number, maxWidth = 240) => {
+      const page = await doc.getPage(pageIndex)
+      const base = page.getViewport({ scale: 1 })
+      const scale = Math.min(1, maxWidth / (base.width || A4_WIDTH_POINTS))
+      const viewport = page.getViewport({ scale })
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.ceil(viewport.width))
+      canvas.height = Math.max(1, Math.ceil(viewport.height))
+      const context = canvas.getContext('2d')
+      if (!context) return ''
+      context.fillStyle = '#ffffff'
+      context.fillRect(0, 0, canvas.width, canvas.height)
+      await page.render({ canvas, canvasContext: context, viewport }).promise
+      return canvas.toDataURL('image/jpeg', 0.75)
+    },
+    textLayer: async (pageIndex: number) => {
+      const page = await doc.getPage(pageIndex)
+      const [vx0, vy0, vx1, vy1] = page.view
+      const width = Math.abs(vx1 - vx0) || A4_WIDTH_POINTS
+      const height = Math.abs(vy1 - vy0) || 842
+      const content = await page.getTextContent()
+      const rawItems: RawPdfTextItem[] = []
+      for (const item of content.items) {
+        if ('str' in item && typeof item.str === 'string') {
+          rawItems.push({
+            str: item.str,
+            transform: item.transform,
+            width: item.width,
+            height: item.height,
+          })
+        }
+      }
+      return extractPdfTextLayer(rawItems, { width, height, offsetX: vx0, offsetY: vy0 })
     },
     dispose: async () => {
       canvases.clear()

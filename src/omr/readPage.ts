@@ -18,13 +18,15 @@
  * same line thickness as the whole page was, and the only thing banding adds
  * is the risk of losing a brace that spans two staves.
  */
-import type { Recognizer, RecognizeResult, StaffBox } from 'homr-web'
+import type { PageCrop, Recognizer, RecognizeResult, StaffBox } from 'homr-web'
 import { drawEnlarged, type RasterImage } from './pageImage'
 import { HOMR_TARGET_WIDTH } from './pageGeometry'
 import type { PageSize } from './pageGeometry'
+import type { PdfTextItem } from './pdfTextLayer'
 
 /** A page read on its own, at homr's width. */
 export interface PageReading {
+  crop?: PageCrop
   musicXml: string
   ok: true
   /** How much the page was enlarged before it was read; 1 means not at all. */
@@ -44,6 +46,8 @@ export interface ReadPageOptions {
   ocr: boolean
   onProgress?: (progress: { done: number; stage: string; total: number }) => void
   signal?: AbortSignal
+  /** Native PDF text layer in normalised page coordinates, when reading a digital PDF. */
+  textLayer?: readonly PdfTextItem[]
 }
 
 /** How much a page is enlarged before homr reads it: enough to land at its 1920 px, and no more. */
@@ -61,6 +65,7 @@ async function recognize(
     ocr: options.ocr,
     onProgress: (progress) => options.onProgress?.(progress),
     signal: options.signal,
+    ...(options.textLayer && options.textLayer.length > 0 ? { textLayer: options.textLayer } : {}),
   })
 }
 
@@ -81,6 +86,7 @@ export async function readPage(
   const result = await recognize(recognizer, fed, options)
   if (!result.ok) return { error: result.error, log: result.log, ok: false }
   return {
+    crop: result.crop,
     musicXml: result.musicXml,
     ok: true,
     scale,

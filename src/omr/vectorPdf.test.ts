@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { isPdfFile, tryReadVectorPdf, type ScoreditPdfApi } from './vectorPdf'
+import { isPdfFile, probeOmrFile, tryReadVectorPdf, type ScoreditPdfApi } from './vectorPdf'
 
 const VALID_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="4.0">
@@ -40,6 +40,73 @@ describe('isPdfFile', () => {
   })
 })
 
+describe('probeOmrFile', () => {
+  it('classifies raster images as visual-scan immediately without loading scoredit', async () => {
+    const loader = vi.fn()
+    const probe = await probeOmrFile(fakeFile('photo.jpg', 'image/jpeg', 'jpg'), { loader })
+    expect(probe).toEqual({
+      channel: 'visual-scan',
+      app: null,
+      pageCount: 1,
+      hasTextLayer: false,
+      thumbUrl: null,
+    })
+    expect(loader).not.toHaveBeenCalled()
+  })
+
+  it('classifies vector PDFs (Path A), hybrid text PDFs (Path B), and scanned PDFs (Path C)', async () => {
+    const vectorApi: ScoreditPdfApi = {
+      isScorePdf: () => true,
+      pdfNotationApp: () => 'MuseScore 4',
+      loadScoreAsync: vi.fn(),
+    }
+    const pdfOpener = (hasTextLayer: boolean) => async () => ({
+      pageCount: 3,
+      renderThumb: async () => 'data:image/jpeg;base64,thumb',
+      textLayer: async () => ({
+        hasTextLayer,
+        items: [],
+        lines: [],
+        title: hasTextLayer ? 'Nocturne' : null,
+        composer: null,
+      }),
+      dispose: async () => {},
+    })
+
+    const pathA = await probeOmrFile(fakeFile('score.pdf', 'application/pdf'), {
+      loader: async () => vectorApi,
+      pdfOpener: pdfOpener(false),
+    })
+    expect(pathA).toEqual({
+      channel: 'vector-score',
+      app: 'MuseScore 4',
+      pageCount: 3,
+      hasTextLayer: true,
+      thumbUrl: 'data:image/jpeg;base64,thumb',
+    })
+
+    const nonVectorApi: ScoreditPdfApi = {
+      isScorePdf: () => false,
+      pdfNotationApp: () => null,
+      loadScoreAsync: vi.fn(),
+    }
+    const pathB = await probeOmrFile(fakeFile('outlined.pdf', 'application/pdf'), {
+      loader: async () => nonVectorApi,
+      pdfOpener: pdfOpener(true),
+    })
+    expect(pathB.channel).toBe('pdf-text-hybrid')
+    expect(pathB.hasTextLayer).toBe(true)
+    expect(pathB.pageCount).toBe(3)
+
+    const pathC = await probeOmrFile(fakeFile('scan.pdf', 'application/pdf'), {
+      loader: async () => nonVectorApi,
+      pdfOpener: pdfOpener(false),
+    })
+    expect(pathC.channel).toBe('visual-scan')
+    expect(pathC.hasTextLayer).toBe(false)
+  })
+})
+
 describe('tryReadVectorPdf', () => {
   it('skips non-PDF files without loading scoredit', async () => {
     const loader = vi.fn()
@@ -76,6 +143,7 @@ describe('tryReadVectorPdf', () => {
     expect(result).not.toBeNull()
     expect(result?.app).toBe('MuseScore 4')
     expect(result?.musicXml).toBe(VALID_XML)
+    expect(result?.strippedTuplets).toEqual([])
     expect(result?.elapsedMs).toBeGreaterThanOrEqual(0)
   })
 

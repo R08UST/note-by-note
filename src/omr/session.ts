@@ -14,8 +14,10 @@ import { mergeMusicXml } from './mergeMusicXml'
 import { modelsForBackend, type ModelChoice } from './models'
 import { openPdf } from './pdfPage'
 import { pdfRenderScale } from './pageGeometry'
+import { pdfLinesToReadTexts, type PdfPageTextLayer } from './pdfTextLayer'
 import { readPage, type PageReading } from './readPage'
 import { repairVoiceTiming } from './repairVoiceTiming'
+import { countPageMeasures, extractPageSystemCrops, type SystemSourceCrop } from './sourceCrops'
 import { writeTextsIntoMusicXml } from './textMarks'
 
 export interface ModelTimings {
@@ -130,9 +132,23 @@ function countParts(xml: string): number {
   return [...doc.documentElement.children].filter((child) => child.localName === 'part').length
 }
 
-function withLetters(reading: Extract<PageReading, { ok: true }>): string {
-  if (reading.texts.length === 0) return reading.musicXml
-  return writeTextsIntoMusicXml(reading.musicXml, reading.texts, countParts(reading.musicXml))
+function withLetters(
+  reading: Extract<PageReading, { ok: true }>,
+  pdfText?: PdfPageTextLayer | null,
+  isFirstPage = false,
+): string {
+  const texts =
+    pdfText && pdfText.hasTextLayer
+      ? pdfLinesToReadTexts(pdfText.lines, reading.staffs, reading.crop)
+      : reading.texts
+  const title = isFirstPage && pdfText?.hasTextLayer ? pdfText.title : null
+  const composer = isFirstPage && pdfText?.hasTextLayer ? pdfText.composer : null
+  if (texts.length === 0 && !title && !composer) return reading.musicXml
+  return writeTextsIntoMusicXml(reading.musicXml, texts, countParts(reading.musicXml), {
+    staves: reading.staffs,
+    title,
+    composer,
+  })
 }
 
 export interface FileProgress {
@@ -147,10 +163,14 @@ export interface FileResult {
   failed: string[]
   musicXml: string
   pages: number
+  /** True when at least one PDF page used its native vector text layer instead of RapidOCR. */
+  usedTextLayer: boolean
+  /** Cropped system strips aligned to merged measure numbers for original-image comparison. */
+  sourceCrops: SystemSourceCrop[]
 }
 
 /**
- * Read every page of a file in order and join them into one score.
+ * Read every selected page of a file in order and join them into one score.
  * A page that cannot be read is named in `failed`, and the rest are still used.
  */
 export async function readFile(
@@ -158,6 +178,8 @@ export async function readFile(
   file: File,
   options: {
     ocr: boolean
+    /** Optional 1-based page numbers to read from a PDF; omitted means every page. */
+    pages?: readonly number[]
     onProgress?: (progress: FileProgress) => void
     signal?: AbortSignal
   },
@@ -165,10 +187,22 @@ export async function readFile(
   const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
   const results: { label: string; xml: string }[] = []
   const failed: string[] = []
+  const sourceCrops: SystemSourceCrop[] = []
+  let measureOffset = 0
+  let usedTextLayer = false
 
-  const readOne = async (label: string, image: RasterImage, page: number, pages: number) => {
+  const readOne = async (
+    label: string,
+    image: RasterImage,
+    page: number,
+    pages: number,
+    pdfText?: PdfPageTextLayer | null,
+  ) => {
+    const useNativeText = Boolean(pdfText?.hasTextLayer)
+    if (useNativeText) usedTextLayer = true
     const reading = await readPage(recognizer, image, {
-      ocr: options.ocr,
+      ocr: useNativeText ? false : options.ocr,
+      textLayer: useNativeText ? pdfText?.items : undefined,
       onProgress: (progress) => options.onProgress?.({ done: progress.done, page, pages, stage: progress.stage }),
       signal: options.signal,
     })
@@ -176,17 +210,29 @@ export async function readFile(
       failed.push(`${label}：${reading.error}`)
       return
     }
-    results.push({ label, xml: withLetters(reading) })
+    const pageXml = withLetters(reading, pdfText, results.length === 0)
+    results.push({ label, xml: pageXml })
+    sourceCrops.push(...extractPageSystemCrops(image, pageXml, reading.staffs, label, measureOffset, reading.crop))
+    measureOffset += countPageMeasures(pageXml)
   }
 
   if (isPdf) {
     const doc = await openPdf(file)
     try {
-      for (let index = 1; index <= doc.pageCount; index += 1) {
+      const selected =
+        options.pages && options.pages.length > 0
+          ? [...new Set(options.pages.filter((p) => Number.isInteger(p) && p >= 1 && p <= doc.pageCount))].sort(
+              (a, b) => a - b,
+            )
+          : Array.from({ length: doc.pageCount }, (_, i) => i + 1)
+      for (let i = 0; i < selected.length; i += 1) {
+        const pageNumber = selected[i]
+        if (pageNumber == null) continue
         options.signal?.throwIfAborted()
-        const { image } = await doc.render(index)
-        await readOne(`${file.name} 第 ${index} 页`, image, index, doc.pageCount)
-        doc.release(index)
+        const pdfText = await doc.textLayer(pageNumber).catch(() => null)
+        const { image } = await doc.render(pageNumber)
+        await readOne(`${file.name} 第 ${pageNumber} 页`, image, i + 1, selected.length, pdfText)
+        doc.release(pageNumber)
       }
     } finally {
       await doc.dispose()
@@ -203,5 +249,7 @@ export async function readFile(
     // It runs after merging because homr writes the time signature only on the page that prints it.
     musicXml: repairVoiceTiming(merged).xml,
     pages: results.length,
+    usedTextLayer,
+    sourceCrops,
   }
 }
