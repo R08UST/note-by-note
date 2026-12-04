@@ -28,6 +28,10 @@ scripts/.parse-score.mjs
 # Local deploy packages (deploy.ps1 -KeepPackage / -DryRun)
 deploy*.tgz
 
+# Local agent tooling and dated backup files
+.claude/
+*.bak-*
+
 # Library scores, the manifest built from them, and the piano samples stay out of git:
 # they live on disk and on the deployed site. `npm run fetch-assets` fills a fresh clone.
 # The curated source lists that smoke-library reads stay tracked.
