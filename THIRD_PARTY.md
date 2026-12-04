@@ -4,6 +4,7 @@ Note by Note is released under the GNU Affero General Public License v3.0 or lat
 
 ## Code and algorithms
 
+- [scoredit](https://github.com/hikashop-nicolas/scoredit). MIT. Reads vector score PDFs exported by notation software (SMuFL, Emmentaler, Sonata-compatible fonts) directly into MusicXML without downloading OMR models.
 - [homr-web](https://github.com/jymen/homr-web) and [homr](https://github.com/liebharc/homr) by Christian Liebhardt. AGPL-3.0-only. The 识谱 tab loads homr-web. Serving this app conveys that library.
 - [OpenSheetMusicDisplay](https://github.com/opensheetmusicdisplay/opensheetmusicdisplay). BSD-3-Clause. Draws the scores.
 - [Tone.js](https://github.com/Tonejs/Tone.js). MIT. Metronome, demo playback, and the practice clock.

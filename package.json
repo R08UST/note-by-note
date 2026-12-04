@@ -22,6 +22,7 @@
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "scoredit": "github:hikashop-nicolas/scoredit#1d7f586",
     "tone": "^15.1.22",
     "webmidi": "^3.3.1"
   },

@@ -6,7 +6,8 @@ import { explainRecognitionFailure } from './errors'
 import { mergeMusicXml, pageRange } from './mergeMusicXml'
 import { backendAdvice } from './models'
 import { overfullMeasures } from './overfullMeasures'
-import { openSession, readFile, type ModelTimings } from './session'
+import { openSession, readFile, type ModelTimings, type Session } from './session'
+import { tryReadVectorPdf } from './vectorPdf'
 
 interface OmrTabProps {
   onPractice: (xml: string, title: string) => void
@@ -40,6 +41,7 @@ export default function OmrTab({ onPractice, onSaved }: OmrTabProps) {
   const [error, setError] = useState<string | null>(null)
   const [log, setLog] = useState('')
   const [xml, setXml] = useState<string | null>(null)
+  const [renderError, setRenderError] = useState<string | null>(null)
   const [saveTitle, setSaveTitle] = useState('')
   const [saveNote, setSaveNote] = useState<string | null>(null)
   const cancelRef = useRef<AbortController | null>(null)
@@ -66,6 +68,7 @@ export default function OmrTab({ onPractice, onSaved }: OmrTabProps) {
     setPages(next)
     setRange('')
     setXml(null)
+    setRenderError(null)
     setPageTimings([])
     setError(null)
     setLog('')
@@ -98,14 +101,21 @@ export default function OmrTab({ onPractice, onSaved }: OmrTabProps) {
     setBusy(true)
     setError(null)
     setXml(null)
+    setRenderError(null)
     setLog('')
     setPageTimings([])
     setDownload({ loaded: 0, total: 0 })
-    try {
-      setPhase('正在确认模型…')
-      const session = await openSession({ ocr }, (loaded, total) => setDownload({ loaded, total }), controller.signal)
-      setTimings(session.timings)
+    let session = null as Session | null // assigned inside ensureSession, which TS cannot see
+    const ensureSession = async (): Promise<Session> => {
+      if (session) return session
+      setPhase('正在确认视觉识谱模型…')
+      const opened = await openSession({ ocr }, (loaded, total) => setDownload({ loaded, total }), controller.signal)
+      session = opened
+      setTimings(opened.timings)
       setPhase(ocr ? '模型就绪，开始识别（含和弦与标题文字）…' : '模型就绪，开始识别（跳过文字）…')
+      return opened
+    }
+    try {
       const done: PageTiming[] = []
       const failed: string[] = []
       const parts: { label: string; xml: string }[] = []
@@ -113,25 +123,41 @@ export default function OmrTab({ onPractice, onSaved }: OmrTabProps) {
         const page = chosen[index]
         if (!page) continue
         if (controller.signal.aborted) break
-        setPhase(`正在识别第 ${index + 1} / ${chosen.length} 个文件：${page.file.name}`)
+        setPhase(`正在处理第 ${index + 1} / ${chosen.length} 个文件：${page.file.name}`)
         try {
-          const result = await readFile(session.recognizer, page.file, {
+          const vector = await tryReadVectorPdf(page.file, {
+            signal: controller.signal,
+            onFallback: (reason) => setStage(reason),
+          })
+          if (vector) {
+            parts.push({ label: page.label, xml: vector.musicXml })
+            const source = vector.app ? `${vector.app} · ` : ''
+            done.push({
+              label: page.file.name,
+              note: `矢量直解（${source}${vector.elapsedMs} ms，免下载模型）`,
+              status: 'ok',
+            })
+            setPageTimings([...done])
+            continue
+          }
+          const active = await ensureSession()
+          setPhase(`正在视觉识别第 ${index + 1} / ${chosen.length} 个文件：${page.file.name}`)
+          const result = await readFile(active.recognizer, page.file, {
             ocr,
             onProgress: (progress) => setStage(`${progress.stage} ${progress.done}/${progress.pages} 页`),
             signal: controller.signal,
           })
           parts.push({ label: page.label, xml: result.musicXml })
-          done.push({ label: page.file.name, note: result.failed.length === 0 ? '已识别' : `部分页未收入：${result.failed.join('；')}`, status: result.failed.length === 0 ? 'ok' : 'failed' })
+          done.push({ label: page.file.name, note: result.failed.length === 0 ? '已识别（视觉模型）' : `部分页未收入：${result.failed.join('；')}`, status: result.failed.length === 0 ? 'ok' : 'failed' })
           failed.push(...result.failed)
         } catch (err) {
+          if (controller.signal.aborted) throw err
           const message = err instanceof Error ? err.message : '识别失败。'
           done.push({ label: page.file.name, note: explainRecognitionFailure(message, ''), status: 'failed' })
           failed.push(`${page.file.name}：${message}`)
         }
         setPageTimings([...done])
       }
-      await session.dispose()
-      cancelRef.current = null
       if (parts.length === 0) {
         setPhase('没有一页识别成功。')
         setError(failed[0] ?? '没有可用的结果。')
@@ -151,6 +177,8 @@ export default function OmrTab({ onPractice, onSaved }: OmrTabProps) {
         setError(err instanceof Error ? err.message : '识别失败。')
       }
     } finally {
+      cancelRef.current = null
+      if (session) await session.dispose()
       setBusy(false)
     }
   }
@@ -330,14 +358,23 @@ export default function OmrTab({ onPractice, onSaved }: OmrTabProps) {
           {typeof parsed === 'string' ? (
             <p className="score-status error">{parsed}</p>
           ) : (
-            <div className="score-frame omr-score">
-              <ScoreView xml={xml} notes={notes} onReady={() => {}} onError={() => {}} />
-            </div>
+            <>
+              {renderError && <p className="score-status error">{renderError}</p>}
+              <div className="score-frame omr-score">
+                <ScoreView
+                  xml={xml}
+                  notes={notes}
+                  onReady={() => setRenderError(null)}
+                  onError={(message) => setRenderError(message)}
+                />
+              </div>
+            </>
           )}
         </div>
       )}
       <footer className="omr-license">
-        识别使用 <a href="https://github.com/jymen/homr-web">homr-web</a>（AGPL-3.0），移植自{' '}
+        矢量乐谱 PDF 优先使用 <a href="https://github.com/hikashop-nicolas/scoredit">scoredit</a>（MIT）零模型直解；扫描件与照片使用{' '}
+        <a href="https://github.com/jymen/homr-web">homr-web</a>（AGPL-3.0），移植自{' '}
         <a href="https://github.com/liebharc/homr">homr</a>（Christian Liebhardt，同样是 AGPL-3.0）。文字识别可以在上面关掉。生成的
         MusicXML 归你。
       </footer>

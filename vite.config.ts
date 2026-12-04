@@ -40,7 +40,7 @@ export default defineConfig({
   },
   plugins: [react(), immutableSamples()],
   optimizeDeps: {
-    exclude: ['homr-web', 'onnxruntime-web'],
+    exclude: ['homr-web', 'onnxruntime-web', 'scoredit'],
     include: ['homr-web > @techstark/opencv-js'],
   },
   server: {

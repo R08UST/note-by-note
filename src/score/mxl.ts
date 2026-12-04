@@ -40,14 +40,34 @@ const REST_SHAPES: { value: number; type: string; dots: number }[] = [
   { value: 0.0625, type: '64th', dots: 0 },
 ]
 
+/** Exact written note lengths in quarter notes, as `[numerator, denominator]`. */
+const TYPE_QUARTERS: Record<string, [number, number]> = {
+  maxima: [32, 1],
+  long: [16, 1],
+  breve: [8, 1],
+  whole: [4, 1],
+  half: [2, 1],
+  quarter: [1, 1],
+  eighth: [1, 2],
+  '16th': [1, 4],
+  '32nd': [1, 8],
+  '64th': [1, 16],
+  '128th': [1, 32],
+  '256th': [1, 64],
+}
+
 /**
- * Repair the four MusicXML mistakes OSMD cannot draw. A score is rejected as a whole when
- * the first two appear, which leaves the player with a blank sheet:
+ * Repair the MusicXML mistakes OSMD cannot draw. A score is rejected as a whole when
+ * the structural mistakes appear, which leaves the player with a blank sheet:
  *
  * - A `<direction>` without a `<direction-type>`, which some exporters write for a bare
  *   `<sound tempo>`. The measure is dropped and its notes with it.
  * - A `<beam>` on a quarter note or longer, which happens when a triplet quarter note is
  *   beamed. OSMD throws `Beams can only be applied to notes shorter than a quarter note`.
+ * - A tuplet whose `<duration>` was rounded because `<divisions>` is not divisible by
+ *   `<actual-notes>` (for example an 11-tuplet or 17-tuplet under `divisions=10080`).
+ *   OSMD divides out the ratio, gets a non-power-of-two written length, and VexFlow
+ *   rejects the whole score with `Invalid note initialization object: {}`.
  *
  * The other two only lose a note or move it: a grace note that carries `<tie type="start">`
  * makes OSMD tie the printed note after it to that silent grace note, so the printed note is
@@ -68,7 +88,7 @@ export function normalizeForOsmd(xml: string): string {
       if (!type || !BEAMABLE_OR_LONGER.has(type) || !/<beam\b/.test(untied)) return untied
       return untied.replace(/\s*<beam\b[^>]*>[\s\S]*?<\/beam>|\s*<beam\b[^>]*\/>/g, '')
     })
-  return splitOverlongRests(repaired)
+  return rescaleRoundedTuplets(splitOverlongRests(repaired))
 }
 
 /**
@@ -152,6 +172,114 @@ function untieGrace(note: string): string {
     .replace(/\s*<tie\b[^>]*\/>/g, '')
     .replace(/\s*<tied\b[^>]*\/>/g, '')
     .replace(/<notations>\s*<\/notations>/g, '')
+}
+
+function gcd(a: number, b: number): number {
+  let x = Math.abs(a)
+  let y = Math.abs(b)
+  while (y !== 0) {
+    const t = x % y
+    x = y
+    y = t
+  }
+  return x || 1
+}
+
+function lcm(a: number, b: number): number {
+  return (a / gcd(a, b)) * b
+}
+
+/**
+ * Exact rational tick length `[num, den]` of a tuplet note at `divisions`, when its written
+ * `<duration>` was rounded to the nearest integer tick. Returns `null` for non-tuplets,
+ * already-exact durations, or durations that do not match the printed type and ratio.
+ */
+function roundedTupletFraction(note: string, divisions: number): [number, number] | null {
+  if (!/<time-modification\b/.test(note) || /<grace\b/.test(note)) return null
+  const durText = note.match(/<duration>(\d+)<\/duration>/)?.[1]
+  const type = note.match(/<type>([^<]+)<\/type>/)?.[1]
+  const actual = Number(note.match(/<actual-notes>(\d+)<\/actual-notes>/)?.[1])
+  const normal = Number(note.match(/<normal-notes>(\d+)<\/normal-notes>/)?.[1])
+  if (!durText || !type || !(actual > 0) || !(normal > 0)) return null
+  const base = TYPE_QUARTERS[type]
+  if (!base) return null
+  const dur = Number(durText)
+  const dots = note.match(/<dot(?:\s[^>]*)?(?:\/>|>[\s\S]*?<\/dot>)/g)?.length ?? 0
+  const dotNum = (1 << (dots + 1)) - 1
+  const dotDen = 1 << dots
+  const rawNum = base[0] * dotNum * divisions * normal
+  const rawDen = base[1] * dotDen * actual
+  const g = gcd(rawNum, rawDen)
+  const num = rawNum / g
+  const den = rawDen / g
+  if (den === 1 && dur === num) return null
+  if (Math.abs(dur - num / den) > 1.5) return null
+  return [num, den]
+}
+
+function setMeasureDivisions(measure: string, divisions: number): string {
+  if (/<divisions>\d+<\/divisions>/.test(measure)) {
+    return measure.replace(/<divisions>\d+<\/divisions>/, `<divisions>${divisions}</divisions>`)
+  }
+  if (/<attributes\b[^>]*>/.test(measure)) {
+    return measure.replace(/<attributes\b[^>]*>/, (tag) => `${tag}<divisions>${divisions}</divisions>`)
+  }
+  return measure.replace(/<measure\b[^>]*>/, (tag) => `${tag}<attributes><divisions>${divisions}</divisions></attributes>`)
+}
+
+/**
+ * Rescale `<divisions>` for any measure whose tuplet durations were rounded to integers
+ * (e.g. an 11-tuplet or 17-tuplet under `divisions=10080`), restoring the original
+ * `<divisions>` on the next measure so OSMD recovers an exact power-of-two note length.
+ */
+function rescaleRoundedTuplets(xml: string): string {
+  if (!/<time-modification\b/.test(xml)) return xml
+  const rewritePart = (part: string): string => {
+    let baseDivisions = 1
+    let needsRestore = false
+    return part.replace(/<measure\b[^>]*>[\s\S]*?<\/measure>/g, (measure) => {
+      const ownDivMatch = measure.match(/<attributes\b[\s\S]*?<divisions>(\d+)<\/divisions>/)
+      const hasOwnDiv = Boolean(ownDivMatch)
+      if (ownDivMatch) baseDivisions = Number(ownDivMatch[1]) || 1
+
+      let scale = 1
+      let hasRounded = false
+      for (const note of measure.match(/<note\b[\s\S]*?<\/note>/g) ?? []) {
+        const frac = roundedTupletFraction(note, baseDivisions)
+        if (!frac) continue
+        hasRounded = true
+        scale = lcm(scale, frac[1])
+      }
+
+      if (!hasRounded || baseDivisions * scale > 1e8) {
+        if (needsRestore) {
+          needsRestore = false
+          if (!hasOwnDiv) return setMeasureDivisions(measure, baseDivisions)
+        }
+        return measure
+      }
+
+      const newDiv = baseDivisions * scale
+      const scaled = measure.replace(
+        /<note\b[\s\S]*?<\/note>|<(?:backup|forward)\b[\s\S]*?<\/(?:backup|forward)>/g,
+        (block) => {
+          if (block.startsWith('<note')) {
+            const frac = roundedTupletFraction(block, baseDivisions)
+            if (frac) {
+              const exact = (frac[0] * scale) / frac[1]
+              return block.replace(/<duration>\d+<\/duration>/, `<duration>${exact}</duration>`)
+            }
+          }
+          if (scale === 1) return block
+          return block.replace(/<duration>(\d+)<\/duration>/, (_, d) => `<duration>${Number(d) * scale}</duration>`)
+        },
+      )
+      needsRestore = scale > 1
+      return scale > 1 ? setMeasureDivisions(scaled, newDiv) : scaled
+    })
+  }
+
+  return /<part\b/.test(xml) ? xml.replace(/<part\b[^>]*>[\s\S]*?<\/part>/g, rewritePart) : rewritePart(xml)
 }
 
 export async function readScoreFile(file: File): Promise<string> {

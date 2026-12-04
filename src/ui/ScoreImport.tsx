@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { openSession, readFile } from '../omr/session'
+import { tryReadVectorPdf } from '../omr/vectorPdf'
 import { readScoreFile } from '../score/mxl'
 import { defaultHands, inspectMidi, midiToMusicXml, type MidiOverview } from '../score/midiScore'
 import { assertPlayableMusicXml, exportScoresZip, readScoresZip } from '../score/scoreBackup'
@@ -275,7 +276,15 @@ function isPicture(file: File): boolean {
  * back, so this is where the OCR is always worth its six seconds a page.
  */
 async function recognizeFile(file: File, progress: (detail: string) => void): Promise<string> {
-  progress('正在准备模型…')
+  progress('正在检查文件类型…')
+  const vector = await tryReadVectorPdf(file, {
+    onFallback: (reason) => progress(reason),
+  })
+  if (vector) {
+    progress(vector.app ? `矢量直解完成（${vector.app}）` : '矢量直解完成')
+    return vector.musicXml
+  }
+  progress('正在准备识谱模型…')
   const session = await openSession({ ocr: true })
   try {
     const result = await readFile(session.recognizer, file, {

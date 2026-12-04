@@ -687,4 +687,31 @@ describe('normalizeForOsmd', () => {
     const fits = '<note><rest/><duration>4</duration><voice>2</voice><type>whole</type></note>'
     expect(normalizeForOsmd(score(measure(1, attributes + fits)))).toBe(score(measure(1, attributes + fits)))
   })
+
+  it('rescales divisions for a measure with rounded tuplet durations and restores on the next measure', () => {
+    const div10080 = '<attributes><divisions>10080</divisions><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>'
+    const tupletNote =
+      '<note><pitch><step>C</step><octave>4</octave></pitch><duration>1833</duration><voice>1</voice><type>16th</type>' +
+      '<time-modification><actual-notes>11</actual-notes><normal-notes>8</normal-notes></time-modification></note>'
+    const plainNote = '<note><pitch><step>G</step><octave>4</octave></pitch><duration>2520</duration><voice>1</voice><type>16th</type></note>'
+    const backup = '<backup><duration>22680</duration></backup>'
+    const xml = score(measure(1, div10080 + tupletNote + plainNote + backup) + measure(2, plainNote))
+
+    const fixed = normalizeForOsmd(xml)
+    expect(fixed).toContain('<divisions>110880</divisions>')
+    expect(fixed).toContain('<duration>20160</duration><voice>1</voice><type>16th</type><time-modification>')
+    expect(fixed).toContain('<duration>27720</duration><voice>1</voice><type>16th</type></note>')
+    expect(fixed).toContain('<backup><duration>249480</duration></backup>')
+    expect(fixed).toContain('<measure number="2"><attributes><divisions>10080</divisions></attributes>')
+    expect(normalizeForOsmd(fixed)).toBe(fixed)
+  })
+
+  it('leaves an exact tuplet measure untouched', () => {
+    const div12 = '<attributes><divisions>12</divisions><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>'
+    const triplet =
+      '<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>eighth</type>' +
+      '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>'
+    const xml = score(measure(1, div12 + triplet))
+    expect(normalizeForOsmd(xml)).toBe(xml)
+  })
 })
