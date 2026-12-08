@@ -288,6 +288,7 @@ input[type="range"] {
 .free-metrics span { color: var(--paper-muted); font-size: var(--font-xs); letter-spacing: 0.04em; }
 .free-metrics strong { font-family: var(--serif); font-size: 1.25rem; line-height: 1.15; }
 .free-metrics small { color: #5e5146; font-size: var(--font-xs); }
+.free-metrics.beat-split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .weak-spots { margin-top: 8px; border-top: 1px solid #ddd0bb; padding-top: 6px; }
 .weak-title { margin: 0 0 4px; color: #7b6b5b; font-size: 0.72rem; letter-spacing: 0.04em; }
 .weak-spots ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
@@ -447,6 +448,15 @@ input[type="range"] {
 /* Wait mode: the names of the notes being waited for, after a long pause. */
 .score-host .stall-hint { pointer-events: none; fill: var(--paper-muted); font-family: var(--sans); font-weight: 600; paint-order: stroke; stroke: var(--paper); stroke-width: 3px; animation: hint-in 0.4s ease-out; }
 @keyframes hint-in { from { opacity: 0; } to { opacity: 1; } }
+/* User pencil markings on the score: custom fingerings and short bar notes. */
+.score-host .user-fingering { pointer-events: none; fill: #2563eb; font-family: var(--sans); font-weight: 700; paint-order: stroke; stroke: var(--paper); stroke-width: 3px; }
+.score-host .user-measure-note { pointer-events: none; fill: #2563eb; font-family: var(--sans); font-weight: 600; paint-order: stroke; stroke: var(--paper); stroke-width: 3px; }
+.score-host .is-annotate-selected { outline: 2px solid #2563eb; outline-offset: 2px; border-radius: 3px; }
+.annotate-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 12px; margin-bottom: 8px; border-radius: 10px; background: color-mix(in srgb, #2563eb 7%, var(--paper)); border: 1px solid color-mix(in srgb, #2563eb 22%, var(--paper-shade)); font-size: var(--font-sm); color: var(--paper-ink); }
+.annotate-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.annotate-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+.annotate-label input { padding: 4px 8px; border-radius: 6px; border: 1px solid #cbbda6; background: #fffdf8; color: var(--paper-ink); font-size: var(--font-sm); min-width: 14em; }
+.annotate-hint { color: var(--paper-muted); }
 .score-skeleton { min-height: 220px; border-radius: 12px; background: repeating-linear-gradient(-45deg, var(--paper-shade), var(--paper-shade) 12px, #e7dcc8 12px, #e7dcc8 24px); }
 
 .score-status {
@@ -889,6 +899,7 @@ input[type="range"] {
 .heat-key { flex: 1; height: 70%; border-radius: 2px 2px 4px 4px; }
 .heat-key.is-black { height: 46%; }
 .rhythm-verdict { margin: 0; color: var(--ink); }
+.beat-split-inline { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: var(--font-sm); color: var(--muted); }
 .timing-rows { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
 .timing-row { display: grid; grid-template-columns: 5.5em 1fr 3em; align-items: center; gap: 10px; font-size: var(--font-xs); color: var(--muted); }
 .timing-axis > div { display: flex; justify-content: space-between; }

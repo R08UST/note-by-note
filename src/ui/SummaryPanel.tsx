@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { measureReach, type RunSummary } from '../report/summary'
+import { measureReach, type BeatBucketSummary, type RunSummary } from '../report/summary'
 import {
   findWeakSpots,
   improvedMeasures,
@@ -18,6 +18,9 @@ interface SummaryPanelProps {
   onJump?: (measure: number) => void
   onPracticeAround?: (measure: number) => void
   onUseTempo?: (bpm: number) => void
+  canReplay?: boolean
+  replaying?: boolean
+  onReplay?: () => void
   /** Wait mode sends a wrong key back to the start of its bar, which drops that bar's hits. */
   rewindsOnError?: boolean
   /** Recent saved runs of this piece, newest first, starting with this one once it is saved. */
@@ -31,6 +34,17 @@ function formatDrift(driftBpm: number | null): string | null {
   return driftBpm > 0 ? `后半段偏快 +${driftBpm}` : `后半段偏慢 ${driftBpm}`
 }
 
+function formatBucketBias(bucket: BeatBucketSummary): string {
+  const parts = [`命中 ${bucket.hits}/${bucket.judged}`]
+  if (bucket.meanOffsetMs != null) {
+    const ms = Math.round(bucket.meanOffsetMs)
+    if (Math.abs(ms) < 5) parts.push('几乎不偏')
+    else parts.push(ms > 0 ? `平均偏晚 +${ms} ms` : `平均偏早 ${ms} ms`)
+  }
+  if (bucket.misses > 0) parts.push(`漏 ${bucket.misses}`)
+  return parts.join(' · ')
+}
+
 export function SummaryPanel({
   summary,
   saved,
@@ -41,6 +55,9 @@ export function SummaryPanel({
   onJump,
   onPracticeAround,
   onUseTempo,
+  canReplay = false,
+  replaying = false,
+  onReplay,
   rewindsOnError = false,
   history = [],
   children,
@@ -78,6 +95,11 @@ export function SummaryPanel({
           </p>
         )}
         <div className="summary-actions">
+          {!collapsed && canReplay && onReplay && (
+            <button type="button" className={replaying ? 'button stop' : 'button ghost'} onClick={onReplay}>
+              {replaying ? '停止回放' : '听刚才'}
+            </button>
+          )}
           {!collapsed && clampedBpm != null && onUseTempo && (
             <button type="button" className="button ghost summary-tempo-btn" onClick={() => onUseTempo(clampedBpm)}>
               按 {clampedBpm} BPM 跟拍
@@ -125,6 +147,66 @@ export function SummaryPanel({
               </p>
             </div>
           )}
+        </div>
+      )}
+      {!collapsed && !free && summary.beatBreakdown && (
+        <div className="free-summary" aria-label="正拍与反拍">
+          <div className="free-metrics beat-split">
+            <p>
+              <span>正拍</span>
+              <strong>
+                {summary.beatBreakdown.onBeat.judged === 0
+                  ? '—'
+                  : `准时 ${Math.round((summary.beatBreakdown.onBeat.perfects / summary.beatBreakdown.onBeat.judged) * 100)}%`}
+              </strong>
+              <small>{formatBucketBias(summary.beatBreakdown.onBeat)}</small>
+            </p>
+            <p>
+              <span>反拍 / 子拍</span>
+              <strong>
+                {summary.beatBreakdown.offBeat.judged === 0
+                  ? '—'
+                  : `准时 ${Math.round((summary.beatBreakdown.offBeat.perfects / summary.beatBreakdown.offBeat.judged) * 100)}%`}
+              </strong>
+              <small>{formatBucketBias(summary.beatBreakdown.offBeat)}</small>
+            </p>
+          </div>
+        </div>
+      )}
+      {!collapsed && summary.expression && (
+        <div className="free-summary" aria-label="演奏表达">
+          <div className="free-metrics beat-split">
+            {(summary.expression.rightVelocity != null || summary.expression.leftVelocity != null) && (
+              <p>
+                <span>触键力度</span>
+                <strong>
+                  {summary.expression.rightVelocity != null && summary.expression.leftVelocity != null
+                    ? `右 ${summary.expression.rightVelocity} · 左 ${summary.expression.leftVelocity}`
+                    : summary.expression.rightVelocity != null
+                      ? `右手 ${summary.expression.rightVelocity}`
+                      : `左手 ${summary.expression.leftVelocity}`}
+                </strong>
+                <small>
+                  {summary.expression.balanceTip ??
+                    (summary.expression.dynamicRange != null ? `强弱跨度 ${summary.expression.dynamicRange}` : 'MIDI 均力度')}
+                  {summary.expression.balanceTip && summary.expression.dynamicRange != null
+                    ? ` · 跨度 ${summary.expression.dynamicRange}`
+                    : ''}
+                </small>
+              </p>
+            )}
+            {summary.expression.pedal && (
+              <p>
+                <span>延音踏板</span>
+                <strong>
+                  {summary.expression.pedal.blurryMeasures.length === 0
+                    ? `干净 · 换 ${summary.expression.pedal.changes} 次`
+                    : `${summary.expression.pedal.blurryMeasures.length} 处易糊`}
+                </strong>
+                <small>{summary.expression.pedal.tip}</small>
+              </p>
+            )}
+          </div>
         </div>
       )}
       {!collapsed && played && (

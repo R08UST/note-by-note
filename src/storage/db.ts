@@ -4,6 +4,8 @@ import type { HandSelection } from '../modes/hands'
 import type { PracticeMode } from '../modes/practiceMode'
 import type { RunSummary } from '../report/summary'
 import type { SavedSpot, WeakSpot } from '../report/weakSpots'
+import type { SheetAnnotations } from '../score/annotations'
+import type { MetronomeMode } from '../transport/metronome'
 
 export interface SettingsRecord {
   id: 'app'
@@ -25,6 +27,8 @@ export interface SettingsRecord {
   /** A score that prints no pedal is played with a pedal changed every bar. Default on. */
   autoPedal?: boolean
   metroVolume?: number
+  /** Metronome click pattern: quarter beats, 8th/16th subdivisions, or off-beat (&) only. */
+  metroMode?: MetronomeMode
   /** On-screen keyboard stays open. Collapsed when omitted. */
   keyboardOpen?: boolean
   /** 1 fits the score to the width. */
@@ -76,7 +80,7 @@ export interface SavedScore {
   tag?: string
 }
 
-export type TrainMode = 'sight-flash' | 'sight-phrase' | 'rhythm' | 'rhythm-hands' | 'pulse' | 'rhythm-piece' | 'scale' | 'chord' | 'finger'
+export type TrainMode = 'sight-flash' | 'sight-phrase' | 'rhythm' | 'rhythm-hands' | 'rhythm-offbeat' | 'rhythm-poly' | 'pulse' | 'rhythm-piece' | 'scale' | 'chord' | 'finger'
 
 export interface TrainRunRecord {
   id?: number
@@ -187,6 +191,11 @@ export interface TakeContext {
   accompany: boolean
 }
 
+export interface AnnotationRecord extends SheetAnnotations {
+  pieceId: string
+  updatedAt: number
+}
+
 class PracticeDB extends Dexie {
   settings!: Table<SettingsRecord, string>
   runs!: Table<RunRecord, number>
@@ -196,6 +205,7 @@ class PracticeDB extends Dexie {
   ranges!: Table<PracticeRangeRecord, string>
   bankMarks!: Table<BankMarkRecord, string>
   outbox!: Table<TakeRecord, string>
+  annotations!: Table<AnnotationRecord, string>
 
   constructor() {
     super('note-by-note')
@@ -218,6 +228,9 @@ class PracticeDB extends Dexie {
     })
     this.version(6).stores({
       outbox: 'id',
+    })
+    this.version(7).stores({
+      annotations: 'pieceId',
     })
   }
 }
@@ -354,6 +367,28 @@ export async function savePracticeRange(range: PracticeRangeRecord): Promise<voi
     await db.ranges.put(range)
   } catch {
     // The passage can still be practiced if storage is blocked.
+  }
+}
+
+export async function loadAnnotations(pieceId: string): Promise<SheetAnnotations | undefined> {
+  try {
+    const record = await db.annotations.get(pieceId)
+    return record ? { fingerings: record.fingerings ?? {}, measureNotes: record.measureNotes ?? {} } : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export async function saveAnnotations(pieceId: string, annotations: SheetAnnotations): Promise<void> {
+  try {
+    await db.annotations.put({
+      pieceId,
+      fingerings: annotations.fingerings,
+      measureNotes: annotations.measureNotes,
+      updatedAt: Date.now(),
+    })
+  } catch {
+    // Sheet markings stay in memory if storage is blocked.
   }
 }
 

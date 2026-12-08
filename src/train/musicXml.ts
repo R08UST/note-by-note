@@ -69,7 +69,11 @@ export function spellPitch(midi: number, fifths: number): { step: string; alter:
 }
 
 function typeOf(ticks: number, triplet: boolean): { type: string; dotted: boolean } {
-  if (triplet) return { type: 'eighth', dotted: false }
+  if (triplet) {
+    if (ticks === 8) return { type: 'quarter', dotted: false }
+    if (ticks === 2) return { type: '16th', dotted: false }
+    return { type: 'eighth', dotted: false }
+  }
   const table: Record<number, { type: string; dotted: boolean }> = {
     48: { type: 'whole', dotted: false },
     36: { type: 'half', dotted: true },

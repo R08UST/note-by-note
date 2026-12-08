@@ -1,15 +1,20 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { PlayedEvent, ScoreNote } from '../judge/types'
-import type { RunSummary } from '../report/summary'
+import type { BeatBucketSummary, RunSummary } from '../report/summary'
 import { noteName } from '../score/pitch'
 import type { TimeSignature } from '../score/parseMusicXml'
 import { latestRun, listTrainRuns, type TrainRunRecord } from '../storage/db'
 import { saveTrainRunAndTake } from '../storage/upload'
+import { METRONOME_MODES, type MetronomeMode } from '../transport/metronome'
 import { MASTERY_TAKES, PITCH_GATE, TIME_GATE, levelStars, qualifyingCount, unlockedThrough, type TakeScore } from '../train/mastery'
 import { afterExercise, bankFileName, exerciseFromBank } from '../train/bank'
 import { shouldAutoAdvance } from '../train/drillFeedback'
 import {
+  OFFBEAT_PATTERNS,
+  POLYRHYTHM_PATTERNS,
   generateHandsRhythm,
+  generateOffbeat,
+  generatePolyrhythm,
   generatePulse,
   generatePulseAndRhythm,
   generateRhythm,
@@ -18,9 +23,12 @@ import {
   pitchAccuracy,
   readTiming,
   rhythmFromPiece,
+  rhythmHandPitches,
   RHYTHM_LEVELS,
   rhythmLevel,
   worstMeasures,
+  type OffbeatPattern,
+  type PolyrhythmPattern,
   type RhythmMatch,
   type TimingReadout,
 } from '../train/rhythm'
@@ -46,14 +54,17 @@ interface RhythmPanelProps {
   onContinuous: (value: boolean) => void
 }
 
-type RhythmKind = 'line' | 'hands' | 'pulse' | 'beat' | 'piece'
+type RhythmKind = 'line' | 'offbeat' | 'poly' | 'hands' | 'beat' | 'pulse' | 'piece'
 
 export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes, onSaved, continuous, onContinuous }: RhythmPanelProps) {
   const [level, setLevel] = useState(1)
   const [kind, setKind] = useState<RhythmKind>('line')
+  const [offbeatPattern, setOffbeatPattern] = useState<OffbeatPattern>('pure')
+  const [polyPattern, setPolyPattern] = useState<PolyrhythmPattern>('3v2-slow')
   const [bpm, setBpm] = useState(72)
   const [autoTempo, setAutoTempo] = useState(true)
   const [metronome, setMetronome] = useState(true)
+  const [metroMode, setMetroMode] = useState<MetronomeMode>('quarter')
   const [rule, setRule] = useState<RhythmMatch>('any')
   const [chosen, setChosen] = useState(60)
   const [subdivision, setSubdivision] = useState<'quarter' | 'eighth'>('quarter')
@@ -102,7 +113,13 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes,
   const spec = rhythmLevel(Math.min(level, unlocked))
   const bank = useQuestionBank(bankFileName('r', spec.id), kind === 'line')
 
+  const offbeatSpec = OFFBEAT_PATTERNS.find((item) => item.id === offbeatPattern) ?? OFFBEAT_PATTERNS[0]!
+  const polySpec = POLYRHYTHM_PATTERNS.find((item) => item.id === polyPattern) ?? POLYRHYTHM_PATTERNS[0]!
+  const twoHands = kind === 'hands' || kind === 'beat' || kind === 'poly' || (kind === 'offbeat' && offbeatSpec.twoHands)
+
   const exercise = useMemo(() => {
+    if (kind === 'offbeat') return generateOffbeat(offbeatPattern, seed)
+    if (kind === 'poly') return generatePolyrhythm(polyPattern)
     if (kind === 'hands') return generateHandsRhythm(seed)
     if (kind === 'beat') return generatePulseAndRhythm(spec.id, seed)
     if (kind === 'pulse') return generatePulse(subdivision)
@@ -115,21 +132,23 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes,
       return exerciseFromBank(bank.current, `节奏 R${spec.id} · 第 ${number} 题`, 'R')
     }
     return generateRhythm(spec.id, seed)
-  }, [kind, seed, spec.id, subdivision, useWorst, worst, fromMeasure, toMeasure, piece, bank.current])
+  }, [kind, offbeatPattern, polyPattern, seed, spec.id, subdivision, useWorst, worst, fromMeasure, toMeasure, piece, bank.current])
 
-  const matchRule: RhythmMatch = kind === 'hands' ? 'hands' : rule
+  const handPitches = useMemo(() => rhythmHandPitches(exercise.notes), [exercise.notes])
+  const matchRule: RhythmMatch = twoHands ? 'hands' : rule
   const drill = useDrill({
     active,
     notes: exercise.notes,
     bpm,
     timing: 'strict',
     metronome,
+    metroMode,
     latencyOffsetMs,
     time: exercise.time,
     level: spec.id,
     countInBars: 2,
     scoreRef,
-    match: (played, upcoming) => matchRhythmPitch(played, upcoming, matchRule, chosen),
+    match: (played, upcoming) => matchRhythmPitch(played, upcoming, matchRule, chosen, handPitches),
     onKeyRestart: () => {
       if (hold != null) return false
       retrying.current = kind === 'line'
@@ -141,8 +160,26 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes,
       setReadout(readTiming(exercise.notes, judgements, timingForExercise(exercise.notes, bpm, spec.id).perfectMs))
       const accuracy = pitchAccuracy(summary)
       const timing = onTimeRate(summary)
-      const mode = kind === 'hands' ? 'rhythm-hands' : kind === 'pulse' ? 'pulse' : kind === 'piece' ? 'rhythm-piece' : 'rhythm'
-      const itemId = kind === 'line' ? bank.current?.id ?? '' : ''
+      const mode =
+        kind === 'offbeat'
+          ? 'rhythm-offbeat'
+          : kind === 'poly'
+            ? 'rhythm-poly'
+            : kind === 'hands'
+              ? 'rhythm-hands'
+              : kind === 'pulse'
+                ? 'pulse'
+                : kind === 'piece'
+                  ? 'rhythm-piece'
+                  : 'rhythm'
+      const itemId =
+        kind === 'line'
+          ? bank.current?.id ?? ''
+          : kind === 'offbeat'
+            ? `offbeat-${offbeatPattern}`
+            : kind === 'poly'
+              ? `poly-${polyPattern}`
+              : ''
       const retry = retrying.current
       retrying.current = false
       const firstAttempt = Boolean(itemId) && !retry && !attempted.current.has(itemId) && !bank.marks[itemId]
@@ -263,19 +300,66 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes,
       <LevelRail count={RHYTHM_LEVELS.length} prefix="R" value={spec.id} unlocked={unlocked} stars={(id) => levelStars(takes, id)} onChange={setLevel} />
       <div className="train-bar">
         <div className="segmented" role="group" aria-label="节奏题型">
-          <button type="button" aria-pressed={kind === 'line'} onClick={() => setKind('line')}>单行</button>
-          <button type="button" aria-pressed={kind === 'hands'} onClick={() => setKind('hands')}>双手</button>
-          <button type="button" aria-pressed={kind === 'beat'} onClick={() => setKind('beat')}>拍加节奏</button>
-          <button type="button" aria-pressed={kind === 'pulse'} onClick={() => setKind('pulse')}>跟拍</button>
-          <button type="button" aria-pressed={kind === 'piece'} onClick={() => setKind('piece')}>从曲目</button>
+          <button type="button" aria-pressed={kind === 'line'} onClick={() => { setReport(null); setKind('line') }}>单行</button>
+          <button type="button" aria-pressed={kind === 'offbeat'} onClick={() => { setReport(null); setKind('offbeat') }}>反拍</button>
+          <button type="button" aria-pressed={kind === 'poly'} onClick={() => { setReport(null); setKind('poly'); setBpm(polySpec.recommendedBpm) }}>复合</button>
+          <button type="button" aria-pressed={kind === 'hands'} onClick={() => { setReport(null); setKind('hands') }}>双手</button>
+          <button type="button" aria-pressed={kind === 'beat'} onClick={() => { setReport(null); setKind('beat') }}>拍加节奏</button>
+          <button type="button" aria-pressed={kind === 'pulse'} onClick={() => { setReport(null); setKind('pulse') }}>跟拍</button>
+          <button type="button" aria-pressed={kind === 'piece'} onClick={() => { setReport(null); setKind('piece') }}>从曲目</button>
         </div>
       </div>
+      {kind === 'offbeat' && (
+        <div className="train-bar">
+          <div className="segmented" role="group" aria-label="反拍专项">
+            {OFFBEAT_PATTERNS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={offbeatPattern === item.id}
+                disabled={busy}
+                onClick={() => { setReport(null); setOffbeatPattern(item.id) }}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {kind === 'poly' && (
+        <div className="train-bar">
+          <div className="segmented" role="group" aria-label="复合节奏">
+            {POLYRHYTHM_PATTERNS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={polyPattern === item.id}
+                disabled={busy}
+                onClick={() => { setReport(null); setPolyPattern(item.id); setBpm(item.recommendedBpm) }}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="train-bar">
         <StartStop status={drill.status} disabled={exercise.notes.length === 0} onStart={drill.status === 'finished' && kind === 'line' ? retryItem : () => void drill.start()} onStop={drill.stop} />
-        {kind !== 'line' && <button type="button" className="button ghost" disabled={busy} onClick={() => { setReport(null); setSeed((value) => value + 9) }}>换一题</button>}
+        {(kind === 'hands' || kind === 'beat' || (kind === 'offbeat' && (offbeatPattern === 'pure' || offbeatPattern === 'sixteenth'))) && (
+          <button type="button" className="button ghost" disabled={busy} onClick={() => { setReport(null); setSeed((value) => value + 9) }}>换一题</button>
+        )}
         <label className="field">速度 {bpm}
-          <input type="range" min={48} max={144} value={bpm} onChange={(event) => setBpm(Number(event.target.value))} />
+          <input type="range" min={40} max={144} value={bpm} onChange={(event) => setBpm(Number(event.target.value))} />
         </label>
+        {metronome && (
+          <div className="segmented" role="group" aria-label="节拍器细分">
+            {METRONOME_MODES.map((item) => (
+              <button key={item.id} type="button" aria-pressed={metroMode === item.id} disabled={busy} onClick={() => setMetroMode(item.id)}>
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
         {kind === 'pulse' && (
           <div className="segmented" role="group" aria-label="跟拍密度">
             <button type="button" aria-pressed={subdivision === 'quarter'} onClick={() => setSubdivision('quarter')}>四分</button>
@@ -286,13 +370,13 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes,
           <summary>更多</summary>
           <label className="check"><input type="checkbox" checked={autoTempo} onChange={(event) => setAutoTempo(event.target.checked)} />通过后加速</label>
           <label className="check"><input type="checkbox" checked={metronome} onChange={(event) => setMetronome(event.target.checked)} />节拍器</label>
-          {kind !== 'hands' && (
+          {!twoHands && (
             <div className="segmented" role="group" aria-label="哪一个键算对">
               <button type="button" aria-pressed={rule === 'any'} onClick={() => setRule('any')}>任意键</button>
               <button type="button" aria-pressed={rule === 'chosen'} onClick={() => setRule('chosen')}>指定音</button>
             </div>
           )}
-          {kind !== 'hands' && rule === 'chosen' && (
+          {!twoHands && rule === 'chosen' && (
             <label className="field">音
               <select value={chosen} onChange={(event) => setChosen(Number(event.target.value))}>
                 {[48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72].map((pitch) => (
@@ -318,7 +402,10 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes,
         </div>
       )}
       {kind === 'piece' && !piece && <p className="score-status">先在练习里打开一首曲子，再抽它的节奏。</p>}
-      {kind === 'hands' && <p className="device-note">中央 C 以上算右手，以下算左手。</p>}
+      {kind === 'offbeat' && <p className="device-note">{offbeatSpec.hint}</p>}
+      {kind === 'poly' && <p className="device-note">{polySpec.hint}</p>}
+      {(kind === 'hands' || kind === 'beat') && <p className="device-note">中央 C 以上算右手，以下算左手。</p>}
+      {metronome && metroMode === 'offbeat' && <p className="device-note">反拍节拍器：预备拍按正拍数，进入乐谱后只在反拍（&）响。</p>}
       <DrillHint
         status={drill.status}
         timing="strict"
@@ -338,6 +425,13 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes,
           <p className="train-result">
             打中 {Math.round(pitchAccuracy(report) * 100)}% · 准时 {Math.round(onTimeRate(report) * 100)}%
           </p>
+          {report.beatBreakdown && (
+            <div className="beat-split-inline" aria-label="正拍与反拍统计">
+              <span>正拍：{formatBucketSummary(report.beatBreakdown.onBeat)}</span>
+              <span>反拍 / 子拍：{formatBucketSummary(report.beatBreakdown.offBeat)}</span>
+            </div>
+          )}
+          {drill.holds && <p className="rhythm-verdict">{drill.holds}</p>}
           {readout && (
             <>
               {readout.lines.map((line) => <p key={line} className="rhythm-verdict">{line}</p>)}
@@ -397,7 +491,7 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes,
           bpm={bpm}
           startBeat={0}
           endBeat={Math.max(...exercise.notes.map((note) => note.beat + note.duration))}
-          practiceHands="R"
+          practiceHands={twoHands ? 'both' : 'R'}
           loop={false}
           disabled={busy}
           onBeat={(beat) => scoreRef.current?.setBeat(beat)}
@@ -434,4 +528,16 @@ function trackPos(offsetMs: number): number {
 
 function clamp(value: number, low: number, high: number): number {
   return Math.min(high, Math.max(low, value))
+}
+
+function formatBucketSummary(bucket: BeatBucketSummary): string {
+  if (bucket.judged === 0) return '—'
+  const rate = Math.round((bucket.perfects / bucket.judged) * 100)
+  const parts = [`准时 ${rate}% (${bucket.hits}/${bucket.judged})`]
+  if (bucket.meanOffsetMs != null) {
+    const ms = Math.round(bucket.meanOffsetMs)
+    if (Math.abs(ms) >= 5) parts.push(ms > 0 ? `偏晚 +${ms} ms` : `偏早 ${ms} ms`)
+  }
+  if (bucket.misses > 0) parts.push(`漏 ${bucket.misses}`)
+  return parts.join(' · ')
 }

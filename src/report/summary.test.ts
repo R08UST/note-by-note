@@ -113,3 +113,54 @@ describe('summarize with printed marks', () => {
     expect(report.hitRate).toBe(1)
   })
 })
+
+describe('summarize beatBreakdown', () => {
+  it('splits on-beat and off-beat accuracy and offsets on timed runs', () => {
+    const mixed: ScoreNote[] = [
+      { id: 'n1', pitch: 60, beat: 0, duration: 0.5, hand: 'R', measure: 1 },
+      { id: 'n2', pitch: 62, beat: 0.5, duration: 0.5, hand: 'R', measure: 1 },
+      { id: 'n3', pitch: 64, beat: 1, duration: 0.5, hand: 'R', measure: 1 },
+      { id: 'n4', pitch: 65, beat: 1.5, duration: 0.5, hand: 'R', measure: 1 },
+    ]
+    const report = summarize(
+      mixed,
+      [
+        { noteId: 'n1', pitch: 60, result: 'hit', offsetMs: -10 },
+        { noteId: 'n2', pitch: 62, result: 'hit', offsetMs: 110 },
+        { noteId: 'n3', pitch: 64, result: 'hit', offsetMs: 10 },
+        { noteId: 'n4', pitch: 65, result: 'miss' },
+      ],
+      80,
+    )
+    expect(report.beatBreakdown).toBeDefined()
+    expect(report.beatBreakdown?.onBeat).toMatchObject({
+      expected: 2,
+      judged: 2,
+      hits: 2,
+      misses: 0,
+      perfects: 2,
+      meanOffsetMs: 0,
+    })
+    expect(report.beatBreakdown?.offBeat).toMatchObject({
+      expected: 2,
+      judged: 2,
+      hits: 1,
+      misses: 1,
+      perfects: 0,
+      meanOffsetMs: 110,
+    })
+  })
+
+  it('omits beatBreakdown on wait-mode runs and all-on-beat runs', () => {
+    const mixed: ScoreNote[] = [
+      { id: 'n1', pitch: 60, beat: 0, duration: 0.5, hand: 'R', measure: 1 },
+      { id: 'n2', pitch: 62, beat: 0.5, duration: 0.5, hand: 'R', measure: 1 },
+    ]
+    const waitReport = summarize(mixed, [
+      { noteId: 'n1', pitch: 60, result: 'hit' },
+      { noteId: 'n2', pitch: 62, result: 'hit' },
+    ])
+    expect(waitReport.beatBreakdown).toBeUndefined()
+    expect(summarize(notes, judgements).beatBreakdown).toBeUndefined()
+  })
+})

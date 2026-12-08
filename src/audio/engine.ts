@@ -1,6 +1,7 @@
 import { audioPrefs, gainDb, subscribeAudioPrefs } from './prefs'
 import { buildWarp, pedalEvents, tempoPlanFor, velocityGain, DEFAULT_MIDI_VELOCITY } from './performance'
 import type { ExtraAttack } from './performance'
+import { beatAtReplayMs, pitchesAtReplayMs, type CompiledReplay } from './replay'
 import { PIANO_SETS, SAMPLE_NOTES, layerMix, layerVelocity, sampleFile } from './layers'
 import type { LayerSpec, PianoSet, PianoSetId } from './layers'
 import type { PedalSpan, TempoMark } from '../score/parseMusicXml'
@@ -445,6 +446,81 @@ export async function startDemo(options: {
 
 export function stopDemo(): void {
   demoStop?.()
+}
+
+/** Play back a recorded take using the sampled piano, with its real velocities, pedal, and timing. */
+export async function startReplay(
+  replay: CompiledReplay,
+  options: {
+    onBeat?: (beat: number) => void
+    onSounding?: (pitches: number[]) => void
+    onEnded?: () => void
+  } = {},
+): Promise<void> {
+  if (replay.notes.length === 0) {
+    options.onEnded?.()
+    return
+  }
+  await ensurePiano()
+  const Tone = await toneModule()
+  await Tone.start()
+  stopDemo()
+
+  Tone.Transport.cancel()
+  Tone.Transport.loop = false
+  Tone.Transport.bpm.value = 60
+  Tone.Transport.position = 0
+
+  for (const note of replay.notes) {
+    const midi = Math.min(127, Math.max(1, note.velocity))
+    const loudness = velocityGain(midi)
+    Tone.Transport.schedule((time) => {
+      piano?.attack(note.pitch, time, midi, loudness)
+    }, note.startMs / 1000)
+    Tone.Transport.schedule((time) => {
+      piano?.release(note.pitch, time)
+    }, note.endMs / 1000)
+  }
+  for (const event of replay.pedals) {
+    Tone.Transport.schedule((time) => setScorePedal(event.down, time), event.timeMs / 1000)
+  }
+
+  let raf = 0
+  let active = true
+  const tick = () => {
+    if (!active) return
+    const elapsedMs = Tone.Transport.seconds * 1000
+    options.onBeat?.(beatAtReplayMs(replay, elapsedMs))
+    options.onSounding?.(pitchesAtReplayMs(replay, elapsedMs))
+    raf = requestAnimationFrame(tick)
+  }
+
+  const endId = Tone.Transport.scheduleOnce(() => {
+    options.onSounding?.([])
+    options.onEnded?.()
+    stopDemo()
+  }, replay.durationMs / 1000)
+
+  Tone.Transport.start()
+  raf = requestAnimationFrame(tick)
+
+  demoStop = () => {
+    active = false
+    if (raf) cancelAnimationFrame(raf)
+    raf = 0
+    Tone.Transport.clear(endId)
+    Tone.Transport.loop = false
+    if (Tone.Transport.state !== 'stopped') Tone.Transport.stop()
+    Tone.Transport.cancel()
+    piano?.releaseAll()
+    setScorePedal(false)
+    options.onSounding?.([])
+    demoStop = null
+  }
+}
+
+export function stopReplay(): void {
+  stopDemo()
 }
 
 export function pauseDemo(): void {

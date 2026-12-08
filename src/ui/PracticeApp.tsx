@@ -19,8 +19,10 @@ import { noteName } from '../score/pitch'
 import { TABS, hashOpensPicker, tabFromHash, type TabId } from './tabs'
 import { audioPrefs, setAudioPrefs } from '../audio/prefs'
 import type { PianoSetId } from '../audio/layers'
+import { compileReplay } from '../audio/replay'
 import { autoPedals, type Expression } from '../audio/performance'
-import { deleteUserScore, getUserScore, listRuns, listTrainRuns, listUserScores, loadPracticeRange, loadSettings, savePracticeRange, saveSettings, saveUserScore, updateUserScore, type RunRecord, type SavedScore, type TrainRunRecord } from '../storage/db'
+import { EMPTY_ANNOTATIONS, annotationCount, setMeasureNote, setNoteFingering, type SheetAnnotations } from '../score/annotations'
+import { deleteUserScore, getUserScore, listRuns, listTrainRuns, listUserScores, loadAnnotations, loadPracticeRange, loadSettings, saveAnnotations, savePracticeRange, saveSettings, saveUserScore, updateUserScore, type RunRecord, type SavedScore, type TrainRunRecord } from '../storage/db'
 import { ListenBar, type ListenHandle } from './ListenBar'
 import { Controls } from './Controls'
 import { LibraryTab } from './LibraryTab'
@@ -31,6 +33,7 @@ import type { ScoreHandle } from './ScoreView'
 import { SummaryPanel } from './SummaryPanel'
 import { LatencyCalibrator } from './LatencyCalibrator'
 import { TrainHistory } from './TrainHistory'
+import { METRONOME_MODES, type MetronomeMode } from '../transport/metronome'
 import { usePractice } from './usePractice'
 import { printScore } from './printScore'
 
@@ -90,6 +93,7 @@ export function PracticeApp() {
   const [grow, setGrow] = useState(true)
   const [resetOnError, setResetOnError] = useState(true)
   const [honorMarks, setHonorMarks] = useState(false)
+  const [metroMode, setMetroMode] = useState<MetronomeMode>('quarter')
   const [stallHints, setStallHints] = useState(true)
   const [rangeStart, setRangeStart] = useState(1)
   const [rangeEnd, setRangeEnd] = useState(1)
@@ -109,6 +113,13 @@ export function PracticeApp() {
   const [undrawnIds, setUndrawnIds] = useState<readonly string[]>([])
   const [reportOpen, setReportOpen] = useState(false)
   const [reportCollapsed, setReportCollapsed] = useState(false)
+  const [replaying, setReplaying] = useState(false)
+  const [replayPitches, setReplayPitches] = useState<number[]>([])
+  const [annotations, setAnnotations] = useState<SheetAnnotations>(EMPTY_ANNOTATIONS)
+  const [annotateMode, setAnnotateMode] = useState(false)
+  const [annotateNote, setAnnotateNote] = useState<{ id: string; pitch: number; measure: number; hand: 'L' | 'R' } | null>(null)
+  const [annotateMeasure, setAnnotateMeasure] = useState<number | null>(null)
+  const [noteDraft, setNoteDraft] = useState('')
   const [menuHost, setMenuHost] = useState<HTMLDivElement | null>(null)
   const [hydrated, setHydrated] = useState(false)
   const [scoreState, setScoreState] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -223,9 +234,15 @@ export function PracticeApp() {
     listenKeyboard: tab === 'practice',
     resetOnError,
     honorMarks,
+    metroMode,
     expression,
     // MIDI reaches practice from every tab but Train, and a player may be playing along with the demo.
-    allowAutoStart: () => tabRef.current === 'practice' && scoreState === 'ready' && !listenRef.current?.playing(),
+    allowAutoStart: () =>
+      tabRef.current === 'practice' &&
+      scoreState === 'ready' &&
+      !listenRef.current?.playing() &&
+      !replaying &&
+      !annotateMode,
     takeContext: () => {
       const plan = planRef.current
       const demo = demoRef.current
@@ -242,6 +259,96 @@ export function PracticeApp() {
     setReportOpen(true)
     setReportCollapsed(false)
   }, [practice.summary])
+
+  const stopTakeReplay = useCallback(() => {
+    setReplaying(false)
+    setReplayPitches([])
+    void import('../audio/engine').then((mod) => mod.stopReplay())
+  }, [])
+
+  const toggleTakeReplay = useCallback(async () => {
+    if (replaying) {
+      stopTakeReplay()
+      return
+    }
+    if (!practice.lastTake) return
+    listenRef.current?.stop()
+    const compiled = compileReplay(practice.lastTake)
+    if (compiled.notes.length === 0) return
+    setReplaying(true)
+    const engine = await import('../audio/engine')
+    await engine.startReplay(compiled, {
+      onBeat: (beat) => scoreRef.current?.setBeat(beat),
+      onSounding: setReplayPitches,
+      onEnded: () => {
+        setReplaying(false)
+        setReplayPitches([])
+      },
+    })
+  }, [replaying, practice.lastTake, stopTakeReplay])
+
+  useEffect(() => {
+    if (practice.status === 'playing' || practice.status === 'countin') {
+      if (replaying) stopTakeReplay()
+      if (annotateMode) {
+        setAnnotateMode(false)
+        setAnnotateNote(null)
+        setAnnotateMeasure(null)
+      }
+    }
+  }, [practice.status, replaying, annotateMode, stopTakeReplay])
+
+  useEffect(() => {
+    let cancel = false
+    setAnnotateMode(false)
+    setAnnotateNote(null)
+    setAnnotateMeasure(null)
+    setNoteDraft('')
+    if (replaying) stopTakeReplay()
+    if (!piece?.id) {
+      setAnnotations(EMPTY_ANNOTATIONS)
+      return
+    }
+    void loadAnnotations(piece.id).then((loaded) => {
+      if (!cancel) setAnnotations(loaded ?? EMPTY_ANNOTATIONS)
+    })
+    return () => {
+      cancel = true
+    }
+  }, [piece?.id])
+
+  const updateAnnotations = useCallback(
+    (next: SheetAnnotations) => {
+      setAnnotations(next)
+      if (piece?.id) void saveAnnotations(piece.id, next)
+    },
+    [piece?.id],
+  )
+
+  useEffect(() => {
+    if (!annotateMode) return
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target
+      const typing = target instanceof HTMLElement && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setAnnotateMode(false)
+        setAnnotateNote(null)
+        setAnnotateMeasure(null)
+        return
+      }
+      if (typing || !annotateNote) return
+      if (/^[1-5]$/.test(event.key)) {
+        event.preventDefault()
+        updateAnnotations(setNoteFingering(annotations, annotateNote.id, Number(event.key)))
+      } else if (event.key === 'Backspace' || event.key === 'Delete') {
+        event.preventDefault()
+        updateAnnotations(setNoteFingering(annotations, annotateNote.id, null))
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [annotateMode, annotateNote, annotations, updateAnnotations])
 
   useEffect(() => {
     const onHash = () => {
@@ -295,6 +402,7 @@ export function PracticeApp() {
       if (settings.continuous === false) setContinuous(false)
       if (settings.resetOnError === false) setResetOnError(false)
       if (settings.honorMarks === true) setHonorMarks(true)
+      if (settings.metroMode) setMetroMode(settings.metroMode)
       if (settings.stallHints === false) setStallHints(false)
       if (settings.lastLibraryId) setLastLibraryId(settings.lastLibraryId)
       setAudioPrefs({
@@ -338,6 +446,7 @@ export function PracticeApp() {
       muted: sound.muted,
       pianoVolume: sound.piano,
       metroVolume: sound.metro,
+      metroMode,
       pianoSet: sound.pianoSet,
       autoPedal: sound.autoPedal,
       keyboardOpen,
@@ -347,7 +456,7 @@ export function PracticeApp() {
       honorMarks,
       stallHints,
     })
-  }, [hydrated, bpm, hands, mode, latencyOffsetMs, lastLibraryId, continuous, sound, keyboardOpen, scoreZoom, focusMode, resetOnError, honorMarks, stallHints])
+  }, [hydrated, bpm, hands, mode, latencyOffsetMs, lastLibraryId, continuous, sound, keyboardOpen, scoreZoom, focusMode, resetOnError, honorMarks, metroMode, stallHints])
 
   useEffect(() => {
     if (!hydrated || !catalogReady || restoreSettled || userPicked.current) return
@@ -1077,6 +1186,18 @@ export function PracticeApp() {
                         <input type="checkbox" checked={honorMarks} onChange={(event) => setHonorMarks(event.target.checked)} />
                         认谱上的装饰音和颤音
                       </label>
+                      {mode === 'rhythm' && (
+                        <div className="listen-menu-host">
+                          <span className="segmented-label">节拍器</span>
+                          <div className="segmented" role="group" aria-label="节拍器细分">
+                            {METRONOME_MODES.map((item) => (
+                              <button key={item.id} type="button" aria-pressed={metroMode === item.id} onClick={() => setMetroMode(item.id)}>
+                                {item.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                       {mode === 'wait' && (
                         <label className="check">
                           <input type="checkbox" checked={resetOnError} onChange={(event) => setResetOnError(event.target.checked)} />
@@ -1132,7 +1253,13 @@ export function PracticeApp() {
                     rewindsOnError={mode === 'wait' && resetOnError}
                     collapsed={reportCollapsed}
                     onToggleCollapsed={() => setReportCollapsed((value) => !value)}
-                    onClose={() => setReportOpen(false)}
+                    onClose={() => {
+                      if (replaying) stopTakeReplay()
+                      setReportOpen(false)
+                    }}
+                    canReplay={Boolean(practice.lastTake)}
+                    replaying={replaying}
+                    onReplay={() => void toggleTakeReplay()}
                     onUseTempo={(nextBpm) => {
                       setBpm(nextBpm)
                       setMode('rhythm')
@@ -1180,6 +1307,24 @@ export function PracticeApp() {
                       <IconButton label="放大" onClick={() => setScoreZoom((value) => Math.min(2.2, Math.round((value + 0.1) * 10) / 10))}><Glyph d="M8 3 V13 M3 8 H13" /></IconButton>
                       <button
                         type="button"
+                        className={annotateMode ? 'button primary' : 'button ghost'}
+                        aria-pressed={annotateMode}
+                        disabled={runningNow}
+                        title="在乐谱上标自定义指法或写小节便签"
+                        onClick={() => {
+                          setAnnotateMode((on) => {
+                            if (on) {
+                              setAnnotateNote(null)
+                              setAnnotateMeasure(null)
+                            }
+                            return !on
+                          })
+                        }}
+                      >
+                        {annotateMode ? '完成标注' : annotationCount(annotations) > 0 ? `标注 (${annotationCount(annotations)})` : '标注'}
+                      </button>
+                      <button
+                        type="button"
                         className="button ghost"
                         disabled={pdfProgress !== null}
                         title="导出 A4 矢量乐谱 PDF（内嵌 MusicXML，可无损重新导入）"
@@ -1196,6 +1341,70 @@ export function PracticeApp() {
                       </button>
                     </div>
                   </div>
+                  {annotateMode && (
+                    <div className="annotate-bar" role="region" aria-label="乐谱铅笔标注">
+                      {annotateNote ? (
+                        <div className="annotate-group">
+                          <span className="annotate-label">
+                            指法 · 第 {annotateNote.measure} 小节 {noteName(annotateNote.pitch)}（{annotateNote.hand === 'R' ? '右手' : '左手'}）
+                          </span>
+                          <div className="segmented" role="group" aria-label="指法数字">
+                            {[1, 2, 3, 4, 5].map((finger) => (
+                              <button
+                                key={finger}
+                                type="button"
+                                aria-pressed={annotations.fingerings[annotateNote.id] === finger}
+                                onClick={() => updateAnnotations(setNoteFingering(annotations, annotateNote.id, finger))}
+                              >
+                                {finger}
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => updateAnnotations(setNoteFingering(annotations, annotateNote.id, null))}
+                            >
+                              清除
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="annotate-hint">点谱上任意音符标指法（键盘 1–5 快捷标），点任意小节写便签。</span>
+                      )}
+                      {annotateMeasure != null && (
+                        <form
+                          className="annotate-group"
+                          onSubmit={(event) => {
+                            event.preventDefault()
+                            updateAnnotations(setMeasureNote(annotations, annotateMeasure, noteDraft))
+                          }}
+                        >
+                          <label className="annotate-label">
+                            第 {annotateMeasure} 小节便签
+                            <input
+                              type="text"
+                              maxLength={28}
+                              placeholder="如：左手先找 A2、波音轻快"
+                              value={noteDraft}
+                              onChange={(event) => setNoteDraft(event.target.value)}
+                            />
+                          </label>
+                          <button type="submit" className="button ghost">保存</button>
+                          {annotations.measureNotes[annotateMeasure] && (
+                            <button
+                              type="button"
+                              className="button ghost"
+                              onClick={() => {
+                                setNoteDraft('')
+                                updateAnnotations(setMeasureNote(annotations, annotateMeasure, ''))
+                              }}
+                            >
+                              清除
+                            </button>
+                          )}
+                        </form>
+                      )}
+                    </div>
+                  )}
                   {!runningNow && (
                     <CoachCard
                       runs={practice.history}
@@ -1213,10 +1422,13 @@ export function PracticeApp() {
                         xml={piece.xml}
                         notes={notes}
                         span={{ startBeat: cursorBeat, endBeat }}
+                        annotations={annotations}
+                        selectedNoteId={annotateMode ? annotateNote?.id ?? null : null}
                         ref={scoreRef}
                         zoom={scoreZoom}
                         layoutKey={focused ? 'focus' : 'page'}
                         onMeasureRange={(start, end, done) => {
+                          if (annotateMode) return
                           if (done) pickBars(start, end)
                           else setBars(start, end)
                         }}
@@ -1227,6 +1439,12 @@ export function PracticeApp() {
                             notes.find((item) => item.id === id) ??
                             notes.find((item) => item.id === (id.split('~')[0] ?? id))
                           if (!note) return
+                          if (annotateMode) {
+                            setAnnotateNote({ id: note.id, pitch: note.pitch, measure: note.measure, hand: note.hand })
+                            setAnnotateMeasure(note.measure)
+                            setNoteDraft(annotations.measureNotes[note.measure] ?? '')
+                            return
+                          }
                           if (shift) {
                             const low = Math.min(cursorBeat, note.beat)
                             const high = Math.max(cursorBeat, note.beat)
@@ -1245,6 +1463,11 @@ export function PracticeApp() {
                           jumpTo(note.beat, nextEnd)
                         }}
                         onMeasure={(measure, shift) => {
+                          if (annotateMode) {
+                            setAnnotateMeasure(measure)
+                            setNoteDraft(annotations.measureNotes[measure] ?? '')
+                            return
+                          }
                           const target = shift ? lastOnsetInMeasure(groups, measure) : firstOnsetInMeasure(groups, measure)
                           if (!target) return
                           if (shift) {
@@ -1299,7 +1522,7 @@ export function PracticeApp() {
                     <Keyboard
                       low={bounds.low}
                       high={bounds.high}
-                      pressed={practice.pressed}
+                      pressed={replaying ? new Set(replayPitches) : practice.pressed}
                       flashes={practice.flashes}
                       targets={targetNotes.map((note) => note.pitch)}
                       hints={hintNotes.map((note) => note.pitch)}

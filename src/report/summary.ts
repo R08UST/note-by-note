@@ -1,5 +1,6 @@
 import { isOnTime } from '../judge/judge'
 import { BEGINNER_TOLERANCE, type Hand, type Judgement, type ScoreNote } from '../judge/types'
+import type { ExpressionReport } from './expression'
 import type { FreeTempoReport } from './freeTempo'
 
 export interface MeasureReport {
@@ -37,6 +38,28 @@ export function measureReach(reports: readonly MeasureReport[]): { reached: numb
   return { reached: reachedBars.length, total: reports.length, last: reachedBars.at(-1)?.measure ?? null }
 }
 
+export interface BeatBucketSummary {
+  expected: number
+  judged: number
+  hits: number
+  misses: number
+  perfects: number
+  timedHits: number
+  meanOffsetMs: number | null
+  timingSpreadMs: number | null
+}
+
+/** On-beat (integer quarter beat) vs off-beat (subdivision) timing breakdown for timed runs. */
+export interface BeatBreakdown {
+  onBeat: BeatBucketSummary
+  offBeat: BeatBucketSummary
+}
+
+/** True when a note sits on an integer quarter-note beat rather than a subdivision. */
+export function isOnBeat(beat: number): boolean {
+  return Math.abs(beat - Math.round(beat)) < 1e-3
+}
+
 export interface RunSummary {
   expected: number
   judged: number
@@ -56,6 +79,10 @@ export interface RunSummary {
   perfects: number
   timedHits: number
   errorsPerMeasure: MeasureReport[]
+  /** Present on timed runs that reached at least one off-beat / subdivision note. */
+  beatBreakdown?: BeatBreakdown
+  /** Present when real MIDI velocity or sustain pedal data was recorded. */
+  expression?: ExpressionReport
   /** Present on free-tempo runs: inferred self-paced BPM, fluency, and rhythm stability. */
   freeTempo?: FreeTempoReport
   /** Present on wait-mode runs: the same analysis, used only to find where the player hesitated. */
@@ -140,6 +167,32 @@ export function summarize(
     }
   })
 
+  const bucketOf = (onBeat: boolean): BeatBucketSummary => {
+    const bucketNotes = required.filter((note) => isOnBeat(note.beat) === onBeat)
+    const bucketIds = new Set(bucketNotes.map((note) => note.id))
+    const bucketHits = hits.filter((item) => item.noteId != null && bucketIds.has(item.noteId))
+    const bucketMisses = misses.filter((item) => item.noteId != null && bucketIds.has(item.noteId))
+    const bucketOffsets = bucketHits
+      .map((item) => item.offsetMs)
+      .filter((offset): offset is number => typeof offset === 'number')
+    return {
+      expected: bucketNotes.length,
+      judged: bucketNotes.filter((note) => judgedIds.has(note.id)).length,
+      hits: bucketHits.length,
+      misses: bucketMisses.length,
+      perfects: bucketOffsets.filter((offset) => isOnTime(offset, perfectMs)).length,
+      timedHits: bucketOffsets.length,
+      meanOffsetMs: mean(bucketOffsets),
+      timingSpreadMs: sampleSpread(bucketOffsets),
+    }
+  }
+  const onBeatBucket = bucketOf(true)
+  const offBeatBucket = bucketOf(false)
+  const beatBreakdown =
+    offBeatBucket.judged > 0 && (offsets.length > 0 || misses.length > 0)
+      ? { onBeat: onBeatBucket, offBeat: offBeatBucket }
+      : undefined
+
   // Every wrong key counts against the rate. A wait-mode wrong takes no written
   // note, and a rhythm-mode slip can be followed by the right key, so dividing by
   // notes alone would score a run full of wrong keys as perfect.
@@ -159,5 +212,6 @@ export function summarize(
     perfects: offsets.filter((offset) => isOnTime(offset, perfectMs)).length,
     timedHits: offsets.length,
     errorsPerMeasure,
+    ...(beatBreakdown && { beatBreakdown }),
   }
 }

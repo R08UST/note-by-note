@@ -414,11 +414,12 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved
       {phraseLike && (drill.status === 'playing' || report) && (
         <p className="score-legend">
           <span><i className="legend-dot is-good" />绿：准时</span>
-          {timing === 'strict' && <span><i className="legend-dot is-warn" />黄：偏早/偏晚</span>}
+          {timing === 'strict' && <span><i className="legend-dot is-warn" />黄：偏早/偏晚/长音松早</span>}
           <span><i className="legend-dot is-bad" />红：错音/漏弹</span>
         </p>
       )}
       {phraseLike && report && <ResultLine summary={report.summary} feedback={report.feedback} timing={timing === 'strict'} />}
+      {phraseLike && report && drill.holds && <p className="device-note">{drill.holds}</p>}
       {!phraseLike && cardResults.length > 0 && (
         <p className="train-result">
           这组 {cardResults.filter((item) => item.hit).length}/{cardResults.length} 正确

@@ -324,6 +324,7 @@ export function TechniquePanel({ kind, active, latencyOffsetMs, onBind, onFlashe
         </Suspense>
       </div>
       {report && <p className="train-result">{report}</p>}
+      {report && drill.holds && <p className="device-note">{drill.holds}</p>}
       {report && touch && touchLine(touch) && <p className="device-note">{touchLine(touch)}</p>}
       {report && touch && touch.tips.length > 0 && (
         <ul className="device-note touch-tips">

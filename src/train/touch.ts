@@ -288,3 +288,42 @@ export function unevenTrend(runs: readonly { itemId?: string; createdAt: number;
     .slice(-count)
     .map((run) => Math.round(run.unevenPct ?? 0))
 }
+
+/** Notes written at least this long, in quarter beats, are checked for being held. Shorter ones may be let go early. */
+export const HOLD_MIN_BEATS = 1.5
+/** A checked note must stay down for this share of its written length. */
+export const HOLD_FRACTION = 0.75
+
+export interface ShortHold {
+  noteId: string
+  measure: number
+  writtenBeats: number
+  heldBeats: number
+}
+
+/**
+ * Long notes let go too early, for strict takes where the beat has a length in ms.
+ * A key still down when the take ended counts as held. Staccato notes are meant to be short.
+ * ponytail: the sustain pedal is not wired into the drills, so a pedalled early release still counts as short.
+ */
+export function shortHolds(notes: readonly ScoreNote[], played: readonly Touch[], bpm: number): ShortHold[] {
+  const beatMs = 60_000 / bpm
+  const byId = new Map(notes.map((note) => [note.id, note]))
+  const short: ShortHold[] = []
+  for (const touch of played) {
+    const note = byId.get(touch.noteId)
+    if (!note || touch.offMs == null || note.duration < HOLD_MIN_BEATS) continue
+    if (note.articulation === 'staccato' || note.articulation === 'staccatissimo') continue
+    const heldBeats = (touch.offMs - touch.onMs) / beatMs
+    if (heldBeats < note.duration * HOLD_FRACTION) short.push({ noteId: note.id, measure: note.measure, writtenBeats: note.duration, heldBeats })
+  }
+  return short
+}
+
+/** One report line naming the first few short notes, or null when every long note was held. */
+export function holdTip(short: readonly ShortHold[], max = 3): string | null {
+  if (short.length === 0) return null
+  const round = (beats: number) => Math.round(beats * 10) / 10
+  const items = short.slice(0, max).map((item) => `第 ${item.measure} 小节 ${round(item.writtenBeats)} 拍的音只按了 ${round(item.heldBeats)} 拍`)
+  return `${short.length} 个长音松得太早：${items.join('；')}${short.length > max ? '…' : ''}。按住数满拍子再抬手。`
+}

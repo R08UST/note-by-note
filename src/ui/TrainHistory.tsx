@@ -5,6 +5,8 @@ const LABELS: Record<TrainMode, string> = {
   'sight-phrase': '短句视奏',
   rhythm: '节奏',
   'rhythm-hands': '双手节奏',
+  'rhythm-offbeat': '反拍',
+  'rhythm-poly': '复合节奏',
   pulse: '跟拍',
   'rhythm-piece': '曲目节奏',
   scale: '音阶',

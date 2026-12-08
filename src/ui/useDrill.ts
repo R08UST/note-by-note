@@ -7,10 +7,10 @@ import { summarize, type RunSummary } from '../report/summary'
 import type { TimeSignature } from '../score/parseMusicXml'
 import { quarterBeatsPerMeasure } from '../score/parseMusicXml'
 import { MISS_CUSHION_MS, mapPerformanceToTransportMs, toScoreTimeMs } from '../transport/clock'
-import { startMetronome, stopMetronome, transportSeconds } from '../transport/metronome'
+import { startMetronome, stopMetronome, transportSeconds, type MetronomeMode } from '../transport/metronome'
 import { acceptStrictTime, drillBeatState, sameBeatState, type DrillBeatState } from '../train/drillFeedback'
 import { timingForExercise } from '../train/timing'
-import type { Touch } from '../train/touch'
+import { holdTip, shortHolds, type Touch } from '../train/touch'
 import { scoreColor } from './format'
 import type { ScoreHandle } from './ScoreView'
 
@@ -41,6 +41,7 @@ interface DrillOptions {
   bpm: number
   timing: DrillTiming
   metronome: boolean
+  metroMode?: MetronomeMode
   latencyOffsetMs: number
   time: TimeSignature
   level?: number
@@ -65,6 +66,7 @@ export function useDrill({
   bpm,
   timing,
   metronome,
+  metroMode = 'quarter',
   latencyOffsetMs,
   time,
   level = 1,
@@ -84,6 +86,8 @@ export function useDrill({
   const [beatState, setBeatState] = useState<DrillBeatState | null>(null)
   const [current, setCurrent] = useState<ScoreNote[]>([])
   const [perfectMs, setPerfectMs] = useState(80)
+  /** Report line for long notes let go too early in a strict take, or null. */
+  const [holds, setHolds] = useState<string | null>(null)
   const statusRef = useRef(status)
   const engineRef = useRef<Engine | null>(null)
   const judgementsRef = useRef<Judgement[]>([])
@@ -181,6 +185,10 @@ export function useDrill({
     stopMetronome()
     const report = summarize(runRef.current.notes, judgementsRef.current, perfectRef.current)
     setSummary(report)
+    // Strict takes also check that long notes were held. Wait mode has no beat length to hold against.
+    const short = reason === 'done' && runRef.current.timing === 'strict' ? shortHolds(runRef.current.notes, touchesRef.current, runRef.current.bpm) : []
+    for (const item of short) scoreRef.current?.colorNote(item.noteId, '#c9842a')
+    setHolds(holdTip(short))
     setCurrent([])
     updateBeatState(null)
     engineRef.current = null
@@ -285,6 +293,7 @@ export function useDrill({
     setJudgements([])
     setLast(null)
     setSummary(null)
+    setHolds(null)
     beatStateRef.current = null
     setBeatState(null)
     setCountBeat(null)
@@ -312,6 +321,7 @@ export function useDrill({
     setJudgements([])
     setLast(null)
     setSummary(null)
+    setHolds(null)
     const windows = timingForExercise(notes, bpm, level)
     perfectRef.current = windows.perfectMs
     windowsRef.current = windows
@@ -340,14 +350,14 @@ export function useDrill({
     setCurrent(engine.currentNotes())
     if (timing === 'wait') {
       updateBeatState(null)
-      if (metronome) await startMetronome(bpm, barBeats, true)
+      if (metronome) await startMetronome(bpm, barBeats, true, undefined, metroMode, 0)
       if (engineRef.current !== engine) return
       setRunStatus('playing')
       return
     }
     setRunStatus('countin')
     updateBeatState(drillBeatState(-(countIn * (60_000 / bpm)), bpm, barBeats, countInBars))
-    await startMetronome(bpm, barBeats, metronome)
+    await startMetronome(bpm, barBeats, metronome, undefined, metroMode, countIn)
     const phase: string = statusRef.current
     if (phase !== 'countin' || engineRef.current !== engine) {
       // The take was reset while the click was loading. Don't leave the click running on its own.
@@ -382,7 +392,7 @@ export function useDrill({
   startRef.current = start
   const stop = () => finishRef.current('stop')
 
-  return { status, judgements, last, flashes, summary, countBeat, beatState, perfectMs, current, push, start, stop }
+  return { status, judgements, last, flashes, summary, holds, countBeat, beatState, perfectMs, current, push, start, stop }
 }
 
 /** False until the page has had a click or key press, so audio may still be blocked. */

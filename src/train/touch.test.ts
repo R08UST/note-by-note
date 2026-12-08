@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Hand, ScoreNote } from '../judge/types'
 import { SCALE_LEVELS } from './technique'
-import { analyzeTouch, isCrossing, touchLine, type Touch } from './touch'
+import { analyzeTouch, holdTip, isCrossing, shortHolds, touchLine, type Touch } from './touch'
 
 const BEAT_MS = 500
 
@@ -97,5 +97,37 @@ describe('analyzeTouch', () => {
   it('reads the fingering the scale generator prints', () => {
     const scale = SCALE_LEVELS[0]?.items[0]
     expect(scale?.notes.slice(0, 8).map((note) => note.finger)).toEqual([1, 2, 3, 1, 2, 3, 4, 5])
+  })
+})
+
+describe('shortHolds', () => {
+  // 120 bpm: one quarter beat is 500 ms.
+  const notes: ScoreNote[] = [
+    { id: 'half', pitch: 60, beat: 0, duration: 2, hand: 'R', measure: 1 },
+    { id: 'quarter', pitch: 62, beat: 2, duration: 1, hand: 'R', measure: 1 },
+    { id: 'whole', pitch: 64, beat: 4, duration: 4, hand: 'R', measure: 2 },
+    { id: 'stacc', pitch: 65, beat: 8, duration: 2, hand: 'R', measure: 3, articulation: 'staccato' },
+  ]
+
+  it('flags a long note let go before three quarters of its length', () => {
+    const played: Touch[] = [
+      { noteId: 'half', onMs: 0, offMs: 600, velocity: 80 },
+      { noteId: 'quarter', onMs: 1000, offMs: 1050, velocity: 80 },
+      { noteId: 'whole', onMs: 2000, offMs: 3400, velocity: 80 },
+      { noteId: 'stacc', onMs: 4000, offMs: 4100, velocity: 80 },
+    ]
+    const short = shortHolds(notes, played, 120)
+    expect(short.map((item) => item.noteId)).toEqual(['half', 'whole'])
+    expect(short[0]!.heldBeats).toBeCloseTo(1.2)
+    expect(holdTip(short)).toContain('第 1 小节 2 拍的音只按了 1.2 拍')
+  })
+
+  it('passes a held note and a key still down at the end', () => {
+    const played: Touch[] = [
+      { noteId: 'half', onMs: 0, offMs: 760, velocity: 80 },
+      { noteId: 'whole', onMs: 2000, velocity: 80 },
+    ]
+    expect(shortHolds(notes, played, 120)).toEqual([])
+    expect(holdTip([])).toBeNull()
   })
 })

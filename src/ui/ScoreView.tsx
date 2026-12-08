@@ -9,6 +9,7 @@ import { collectHeads, measureNumbering, type OsmdMeasure } from '../score/osmdH
 import { normalizeForOsmd } from '../score/mxl'
 import { ledgerLines, lineFor } from '../score/ghostLine'
 import { noteName } from '../score/pitch'
+import type { SheetAnnotations } from '../score/annotations'
 import { pinLineToTop, scrollCursorIntoView, systemBoxes, twoLineHeight } from './scoreScroll'
 
 export interface ScoreHandle {
@@ -58,6 +59,10 @@ interface ScoreViewProps {
   compact?: boolean
   /** After each render: the height of a window showing the line being played and the next. */
   onLinesHeight?: (height: number) => void
+  /** User-written pencil markings (custom fingerings and short bar notes). */
+  annotations?: SheetAnnotations
+  /** Note currently selected in pencil-annotation mode. */
+  selectedNoteId?: string | null
 }
 
 interface Entry {
@@ -183,7 +188,7 @@ function scrollFrame(cursor: HTMLElement) {
   scrollCursorIntoView(cursor)
 }
 
-export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, onNote, onMeasureRange, zoom = 1, layoutKey = 0, title = true, compact = false, onLinesHeight }: ScoreViewProps) {
+export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, onNote, onMeasureRange, zoom = 1, layoutKey = 0, title = true, compact = false, onLinesHeight, annotations, selectedNoteId = null }: ScoreViewProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const osmdRef = useRef<OpenSheetMusicDisplay | null>(null)
   const stepsRef = useRef<(number | null)[]>([])
@@ -204,6 +209,8 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
   const onNoteRef = useRef(onNote)
   const onMeasureRangeRef = useRef(onMeasureRange)
   const spanRef = useRef(span)
+  const annotationsRef = useRef(annotations)
+  const selectedNoteIdRef = useRef(selectedNoteId)
   const beatRef = useRef<number | null>(null)
   const zoomRef = useRef(zoom)
   const compactRef = useRef(compact)
@@ -222,6 +229,58 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
   onNoteRef.current = onNote
   onMeasureRangeRef.current = onMeasureRange
   spanRef.current = span
+  annotationsRef.current = annotations
+  selectedNoteIdRef.current = selectedNoteId
+
+  const drawAnnotations = () => {
+    const host = hostRef.current
+    if (!host) return
+    for (const old of host.querySelectorAll('.user-fingering, .user-measure-note')) old.remove()
+    const selectedId = selectedNoteIdRef.current
+    for (const [id, entry] of entriesRef.current) {
+      const on = selectedId != null && id === selectedId
+      for (const gnote of entry.gnotes) noteElement(gnote)?.classList.toggle('is-annotate-selected', on)
+    }
+    const current = annotationsRef.current
+    if (!current) return
+    for (const [noteId, finger] of Object.entries(current.fingerings)) {
+      const entry = entriesRef.current.get(noteId)
+      const head = entry ? drawnHead(entry.gnotes[0]) : null
+      if (!entry || !head) continue
+      const yLine = entry.hand === 'R' ? Math.min(head.line - 1.35, -0.35) : Math.max(head.line + 1.9, 6.2)
+      const label = svgElement('text', {
+        class: 'user-fingering',
+        x: head.x,
+        y: head.stave.getYForNote(yLine),
+        'text-anchor': 'middle',
+        'font-size': head.space * 1.15,
+      })
+      label.textContent = String(finger)
+      head.svg.appendChild(label)
+    }
+    const measureEntries = Object.entries(current.measureNotes)
+    if (measureEntries.length > 0) {
+      const firstGroupByMeasure = new Map<number, SVGGraphicsElement>()
+      for (const group of host.querySelectorAll<SVGGraphicsElement>('[data-measure]')) {
+        const num = Number(group.dataset.measure)
+        if (!firstGroupByMeasure.has(num)) firstGroupByMeasure.set(num, group)
+      }
+      for (const [key, text] of measureEntries) {
+        if (!text) continue
+        const group = firstGroupByMeasure.get(Number(key))
+        if (!group || typeof group.getBBox !== 'function') continue
+        const box = group.getBBox()
+        const label = svgElement('text', {
+          class: 'user-measure-note',
+          x: box.x + 4,
+          y: box.y - 6,
+          'font-size': 11,
+        })
+        label.textContent = text
+        group.appendChild(label)
+      }
+    }
+  }
 
   const markSpan = () => {
     const selected = spanRef.current
@@ -532,6 +591,7 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
             }
           }
           markSpan()
+          drawAnnotations()
           walkedRef.current = -1
           if (beatRef.current != null) seekRef.current(beatRef.current)
           else osmd.cursor.show()
@@ -595,6 +655,10 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
   useEffect(() => {
     markSpan()
   }, [span?.startBeat, span?.endBeat, xml])
+
+  useEffect(() => {
+    drawAnnotations()
+  }, [annotations, selectedNoteId, xml])
 
   useEffect(() => {
     if (!readyRef.current) return

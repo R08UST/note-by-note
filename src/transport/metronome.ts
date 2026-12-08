@@ -3,8 +3,47 @@ import { heardContextTime } from './clock'
 
 let accent: import('tone').Synth | null = null
 let tick: import('tone').Synth | null = null
+let subTick: import('tone').Synth | null = null
 let tone: typeof import('tone') | null = null
 let audioStarted = false
+
+export type MetronomeMode = 'quarter' | 'eighth' | 'sixteenth' | 'offbeat'
+
+export const METRONOME_MODES: { id: MetronomeMode; label: string }[] = [
+  { id: 'quarter', label: '四分' },
+  { id: 'eighth', label: '八分' },
+  { id: 'sixteenth', label: '十六分' },
+  { id: 'offbeat', label: '反拍' },
+]
+
+export type MetronomeSound = 'accent' | 'beat' | 'half' | 'sub' | null
+
+/** Number of scheduled ticks per quarter beat for each click mode. */
+export function stepsPerBeatFor(mode: MetronomeMode): 1 | 2 | 4 {
+  if (mode === 'sixteenth') return 4
+  if (mode === 'eighth' || mode === 'offbeat') return 2
+  return 1
+}
+
+/**
+ * Which sound to play on a sub-beat step.
+ * Off-beat mode keeps the count-in on the beat so the entrance is clear, then clicks only on the `&`.
+ */
+export function metronomeStepSound(
+  stepInBeat: number,
+  mode: MetronomeMode,
+  downbeat: boolean,
+  inCountIn: boolean,
+): MetronomeSound {
+  if (mode === 'offbeat') {
+    if (inCountIn) return stepInBeat === 0 ? (downbeat ? 'accent' : 'beat') : null
+    return stepInBeat === 1 ? 'beat' : null
+  }
+  if (stepInBeat === 0) return downbeat ? 'accent' : 'beat'
+  if (mode === 'eighth') return stepInBeat === 1 ? 'half' : null
+  if (mode === 'sixteenth') return stepInBeat === 2 ? 'half' : 'sub'
+  return null
+}
 
 async function loadTone(): Promise<typeof import('tone')> {
   if (!tone) tone = await import('tone')
@@ -12,7 +51,7 @@ async function loadTone(): Promise<typeof import('tone')> {
 }
 
 async function ensureSynths(): Promise<void> {
-  if (accent && tick) return
+  if (accent && tick && subTick) return
   const Tone = await loadTone()
   accent = new Tone.Synth({
     oscillator: { type: 'triangle' },
@@ -23,6 +62,11 @@ async function ensureSynths(): Promise<void> {
     oscillator: { type: 'sine' },
     envelope: { attack: 0.001, decay: 0.05, sustain: 0, release: 0.02 },
     volume: -14,
+  }).toDestination()
+  subTick = new Tone.Synth({
+    oscillator: { type: 'sine' },
+    envelope: { attack: 0.001, decay: 0.035, sustain: 0, release: 0.015 },
+    volume: -20,
   }).toDestination()
 }
 
@@ -57,6 +101,8 @@ export async function startMetronome(
   quarterBeatsPerMeasure: number,
   audible = true,
   metres?: MetreMap,
+  mode: MetronomeMode = 'quarter',
+  countInBeats = metres?.countInBeats ?? 0,
 ): Promise<void> {
   const Tone = await loadTone()
   await Tone.start()
@@ -65,7 +111,9 @@ export async function startMetronome(
   stopMetronome()
   Tone.Transport.bpm.value = bpm
   Tone.Transport.position = 0
-  let beat = 0
+  const stepsPerBeat = stepsPerBeatFor(mode)
+  const interval = stepsPerBeat === 4 ? '16n' : stepsPerBeat === 2 ? '8n' : '4n'
+  let step = 0
   // Where the bar being clicked began, on the score's own beat axis. A piece that
   // changes metre partway through then accents the right beat after the change.
   let barStart = metres ? metres.originBeat - metres.countInBeats : 0
@@ -73,23 +121,41 @@ export async function startMetronome(
     ? barLengthAt(metres, metres.originBeat, quarterBeatsPerMeasure)
     : Math.max(1, Math.round(quarterBeatsPerMeasure))
   Tone.Transport.scheduleRepeat((time) => {
-    beat += 1
-    let downbeat: boolean
-    if (metres) {
-      const scoreBeat = beat - 1 - metres.countInBeats + metres.originBeat
-      if (scoreBeat >= barStart + perMeasure - 1e-3) {
-        barStart += perMeasure
-        perMeasure = barLengthAt(metres, barStart, quarterBeatsPerMeasure)
+    const stepIndex = step
+    step += 1
+    const beatIndex = Math.floor(stepIndex / stepsPerBeat)
+    const stepInBeat = stepIndex % stepsPerBeat
+    let downbeat = false
+    if (stepInBeat === 0) {
+      if (metres) {
+        const scoreBeat = beatIndex - metres.countInBeats + metres.originBeat
+        if (scoreBeat >= barStart + perMeasure - 1e-3) {
+          barStart += perMeasure
+          perMeasure = barLengthAt(metres, barStart, quarterBeatsPerMeasure)
+        }
+        downbeat = Math.abs(scoreBeat - barStart) < 1e-3
+      } else {
+        downbeat = beatIndex % perMeasure === 0
       }
-      downbeat = Math.abs(scoreBeat - barStart) < 1e-3
-    } else {
-      downbeat = (beat - 1) % perMeasure === 0
     }
     if (!audible || audioPrefs.muted) return
-    const synth = downbeat ? accent : tick
-    if (synth) synth.volume.value = gainDb(audioPrefs.metro, false)
-    synth?.triggerAttackRelease(downbeat ? 'E5' : 'C5', '32n', time)
-  }, '4n')
+    const sound = metronomeStepSound(stepInBeat, mode, downbeat, beatIndex < countInBeats)
+    if (!sound) return
+    const baseDb = gainDb(audioPrefs.metro, false)
+    if (sound === 'accent' && accent) {
+      accent.volume.value = baseDb
+      accent.triggerAttackRelease('E5', '32n', time)
+    } else if (sound === 'beat' && tick) {
+      tick.volume.value = baseDb
+      tick.triggerAttackRelease('C5', '32n', time)
+    } else if (sound === 'half' && subTick) {
+      subTick.volume.value = baseDb - 5
+      subTick.triggerAttackRelease('A4', '64n', time)
+    } else if (sound === 'sub' && subTick) {
+      subTick.volume.value = baseDb - 9
+      subTick.triggerAttackRelease('G4', '64n', time)
+    }
+  }, interval)
   Tone.Transport.start()
 }
 

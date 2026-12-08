@@ -8,6 +8,8 @@ import { RhythmMode } from '../modes/rhythmMode'
 import { markNotes } from '../modes/marks'
 import { WaitMode } from '../modes/waitMode'
 import { entryClock, notesInBeats, shiftNotes, type BeatSpan } from '../modes/span'
+import type { RecordedTake } from '../audio/replay'
+import { analyzeExpression } from '../report/expression'
 import { analyzeFreeTempo, estimateRecentBpm } from '../report/freeTempo'
 import { summarize, type RunSummary } from '../report/summary'
 import type { TimeSignature, TimeSignatureChange } from '../score/parseMusicXml'
@@ -26,7 +28,7 @@ import { timingForExercise } from '../train/timing'
 import { MISS_CUSHION_MS, mapPerformanceToTransportMs, toScoreTimeMs } from '../transport/clock'
 import { audioPrefs } from '../audio/prefs'
 import { compilePerformance, type Expression } from '../audio/performance'
-import { startMetronome, stopMetronome, transportSeconds } from '../transport/metronome'
+import { startMetronome, stopMetronome, transportSeconds, type MetronomeMode } from '../transport/metronome'
 import { scoreColor } from './format'
 import { practiceTransition } from './practiceMachine'
 import type { ScoreHandle } from './ScoreView'
@@ -60,6 +62,8 @@ interface PracticeOptions {
   resetOnError?: boolean
   /** Count the strikes a printed mark implies (grace notes, ornaments, tremolo) as playable. */
   honorMarks?: boolean
+  /** Metronome click pattern in rhythm mode (quarter, 8th/16th subdivisions, or off-beat only). */
+  metroMode?: MetronomeMode
   /** Printed dynamics, hairpins and pedal, so the accompanying hand is expressive too. */
   expression?: Expression
   /** Asked when the first written note is played while idle. False keeps that key from starting a take. */
@@ -97,6 +101,7 @@ export function usePractice({
   listenKeyboard = true,
   resetOnError = false,
   honorMarks = false,
+  metroMode = 'quarter',
   expression,
   allowAutoStart = () => true,
   takeContext,
@@ -108,6 +113,7 @@ export function usePractice({
   const [last, setLast] = useState<Judgement | null>(null)
   const [judgements, setJudgements] = useState<Judgement[]>([])
   const [summary, setSummary] = useState<RunSummary | null>(null)
+  const [lastTake, setLastTake] = useState<RecordedTake | null>(null)
   const [countBeat, setCountBeat] = useState<number | null>(null)
   const [liveBpm, setLiveBpm] = useState<number | null>(null)
   /** Recent saved runs of this piece, newest first. */
@@ -160,9 +166,10 @@ export function usePractice({
     onGrow,
     resetOnError,
     honorMarks,
+    metroMode,
     takeContext,
   })
-  optionsRef.current = { notes, pieceId, pieceTitle, bpm, hands, mode, latencyOffsetMs, timeSignature, timeSignatures, loop, span, loopLimit, ramp, onRamp, onGrow, resetOnError, honorMarks, takeContext }
+  optionsRef.current = { notes, pieceId, pieceTitle, bpm, hands, mode, latencyOffsetMs, timeSignature, timeSignatures, loop, span, loopLimit, ramp, onRamp, onGrow, resetOnError, honorMarks, metroMode, takeContext }
   const startRef = useRef<(keepPasses?: boolean) => Promise<void>>(async () => {})
   const launchRef = useRef<(keepPasses: boolean, seamless: boolean) => Promise<void>>(async () => {})
   const runIdRef = useRef(0)
@@ -262,12 +269,49 @@ export function usePractice({
     if (rafRef.current) cancelAnimationFrame(rafRef.current)
     rafRef.current = 0
     const baseReport = summarize(runRef.current.notes, judgementsRef.current, runRef.current.perfectMs)
-    const report: RunSummary =
-      engine instanceof FreeMode
+    const measureTimes = new Map<number, number>()
+    const beatAnchors: { timeMs: number; beat: number }[] = []
+    if (engine instanceof FreeMode || engine instanceof WaitMode) {
+      for (const note of runRef.current.notes) {
+        const hitMs = engine.hitTimes.get(note.id)
+        if (hitMs == null) continue
+        beatAnchors.push({ timeMs: hitMs, beat: runRef.current.originBeat + note.beat })
+        const prev = measureTimes.get(note.measure)
+        if (prev == null || hitMs < prev) measureTimes.set(note.measure, hitMs)
+      }
+    } else {
+      const judgedIds = new Set(judgementsRef.current.map((item) => item.noteId).filter((id): id is string => Boolean(id)))
+      for (const note of runRef.current.notes) {
+        if (note.optional) continue
+        const timeMs = (note.beat * 60_000) / runRef.current.bpm
+        beatAnchors.push({ timeMs, beat: runRef.current.originBeat + note.beat })
+        if (!judgedIds.has(note.id)) continue
+        const prev = measureTimes.get(note.measure)
+        if (prev == null || timeMs < prev) measureTimes.set(note.measure, timeMs)
+      }
+    }
+    const expressionReport = analyzeExpression({
+      notes: runRef.current.notes,
+      events: eventsRef.current,
+      pedal: pedalRef.current,
+      measureTimes,
+    })
+    const report: RunSummary = {
+      ...(engine instanceof FreeMode
         ? { ...baseReport, freeTempo: analyzeFreeTempo(runRef.current.notes, engine.hitTimes) }
         : engine instanceof WaitMode
           ? { ...baseReport, flow: analyzeFreeTempo(runRef.current.notes, engine.hitTimes) }
-          : baseReport
+          : baseReport),
+      ...(expressionReport && { expression: expressionReport }),
+    }
+    if (eventsRef.current.some((event) => event.type === 'on')) {
+      setLastTake({
+        events: [...eventsRef.current],
+        pedal: [...pedalRef.current],
+        beats: beatAnchors,
+        startBeat: runRef.current.entryBeat,
+      })
+    }
     const options = optionsRef.current
     const continuing =
       reason === 'done' &&
@@ -500,6 +544,7 @@ export function usePractice({
     setStatus('idle')
     setJudgements([])
     setSummary(null)
+    setLastTake(null)
     setLast(null)
     setCurrent([])
     setCountBeat(null)
@@ -598,14 +643,21 @@ export function usePractice({
     if (options.mode === 'rhythm') {
       setRunStatus(nextStatus === 'countin' ? 'countin' : nextStatus)
       setCountBeat(1)
-      await startMetronome(options.bpm, countInBeats, true, {
-        changes: (options.timeSignatures ?? []).map((change) => ({
-          beat: change.beat,
-          quarterBeats: quarterBeatsPerMeasureAt(options.timeSignatures ?? [], change.beat, change),
-        })),
-        originBeat: clock.downbeat,
+      await startMetronome(
+        options.bpm,
         countInBeats,
-      })
+        true,
+        {
+          changes: (options.timeSignatures ?? []).map((change) => ({
+            beat: change.beat,
+            quarterBeats: quarterBeatsPerMeasureAt(options.timeSignatures ?? [], change.beat, change),
+          })),
+          originBeat: clock.downbeat,
+          countInBeats,
+        },
+        options.metroMode,
+        countInBeats,
+      )
       accompanyStop.current?.()
       accompanyStop.current = null
       if (audioPrefs.accompany && options.hands !== 'both') {
@@ -704,6 +756,7 @@ export function usePractice({
     last,
     judgements,
     summary,
+    lastTake,
     passes,
     countBeat,
     liveBpm,
