@@ -19,7 +19,8 @@ import { noteName } from '../score/pitch'
 import { TABS, hashOpensPicker, tabFromHash, type TabId } from './tabs'
 import { audioPrefs, setAudioPrefs } from '../audio/prefs'
 import type { PianoSetId } from '../audio/layers'
-import { compileReplay } from '../audio/replay'
+import { compileReplay, sliceReplay } from '../audio/replay'
+import type { DrillAction } from '../report/diagnose'
 import { autoPedals, type Expression } from '../audio/performance'
 import { EMPTY_ANNOTATIONS, annotationCount, setMeasureNote, setNoteFingering, type SheetAnnotations } from '../score/annotations'
 import { deleteUserScore, getUserScore, listRuns, listTrainRuns, listUserScores, loadAnnotations, loadPracticeRange, loadSettings, saveAnnotations, savePracticeRange, saveSettings, saveUserScore, updateUserScore, type RunRecord, type SavedScore, type TrainRunRecord } from '../storage/db'
@@ -114,6 +115,7 @@ export function PracticeApp() {
   const [reportOpen, setReportOpen] = useState(false)
   const [reportCollapsed, setReportCollapsed] = useState(false)
   const [replaying, setReplaying] = useState(false)
+  const [replayingMeasure, setReplayingMeasure] = useState<number | null>(null)
   const [replayPitches, setReplayPitches] = useState<number[]>([])
   const [annotations, setAnnotations] = useState<SheetAnnotations>(EMPTY_ANNOTATIONS)
   const [annotateMode, setAnnotateMode] = useState(false)
@@ -262,12 +264,13 @@ export function PracticeApp() {
 
   const stopTakeReplay = useCallback(() => {
     setReplaying(false)
+    setReplayingMeasure(null)
     setReplayPitches([])
     void import('../audio/engine').then((mod) => mod.stopReplay())
   }, [])
 
   const toggleTakeReplay = useCallback(async () => {
-    if (replaying) {
+    if (replaying && replayingMeasure == null) {
       stopTakeReplay()
       return
     }
@@ -276,16 +279,18 @@ export function PracticeApp() {
     const compiled = compileReplay(practice.lastTake)
     if (compiled.notes.length === 0) return
     setReplaying(true)
+    setReplayingMeasure(null)
     const engine = await import('../audio/engine')
     await engine.startReplay(compiled, {
       onBeat: (beat) => scoreRef.current?.setBeat(beat),
       onSounding: setReplayPitches,
       onEnded: () => {
         setReplaying(false)
+        setReplayingMeasure(null)
         setReplayPitches([])
       },
     })
-  }, [replaying, practice.lastTake, stopTakeReplay])
+  }, [replaying, replayingMeasure, practice.lastTake, stopTakeReplay])
 
   useEffect(() => {
     if (practice.status === 'playing' || practice.status === 'countin') {
@@ -805,6 +810,67 @@ export function PracticeApp() {
     const passage = phraseAround(measure, measure, firstMeasure, lastMeasure, phraseOrigin)
     loopBars(passage.start, passage.end)
   }
+  /** Apply a root-cause drill from the summary panel: range, mode, hand, BPM, and metronome subdivision. */
+  const applyDrill = (drill: DrillAction) => {
+    if (replaying) stopTakeReplay()
+    listenRef.current?.stop()
+    const nextHands = drill.hands ?? hands
+    if (drill.mode) setMode(drill.mode)
+    if (drill.hands) setHands(drill.hands)
+    if (drill.bpm != null) setBpm(drill.bpm)
+    if (drill.metroMode) setMetroMode(drill.metroMode)
+    const drillGroups = onsets(selectHands(judgedNotes, nextHands))
+    const fallbackGroups = drillGroups.length > 0 ? drillGroups : onsets(judgedNotes)
+    const from = fallbackGroups.find((group) => group.measure >= drill.start)
+    const to = fallbackGroups.findLast((group) => group.measure <= drill.end)
+    setRangeStart(drill.start)
+    setRangeEnd(drill.end)
+    if (from) setCursorBeat(from.beat)
+    if (to) setEndBeat(to.beat)
+    setLoop(true)
+    setReportOpen(false)
+    if (from) jumpTo(from.beat, to?.beat ?? endBeat)
+  }
+  /** Replay just one weak bar (or seam range) from the finished take. */
+  const replayMeasure = async (measure: number, range?: { start: number; end: number }) => {
+    if (replaying && replayingMeasure === measure) {
+      stopTakeReplay()
+      return
+    }
+    if (!practice.lastTake) return
+    const low = range?.start ?? measure
+    const high = range?.end ?? measure
+    const inRange = notes.filter((note) => note.measure >= low && note.measure <= high)
+    if (inRange.length === 0) return
+    const startBeat = Math.min(...inRange.map((note) => note.beat))
+    const endOnsetBeat = Math.max(...inRange.map((note) => note.beat))
+    const sliced = sliceReplay(compileReplay(practice.lastTake), startBeat, endOnsetBeat)
+    if (sliced.notes.length === 0) return
+    listenRef.current?.stop()
+    setReplaying(true)
+    setReplayingMeasure(measure)
+    const engine = await import('../audio/engine')
+    await engine.startReplay(sliced, {
+      onBeat: (beat) => scoreRef.current?.setBeat(beat),
+      onSounding: setReplayPitches,
+      onEnded: () => {
+        setReplaying(false)
+        setReplayingMeasure(null)
+        setReplayPitches([])
+      },
+    })
+  }
+  /** Play the score demo for just one weak bar (or seam range) to compare by ear. */
+  const demoMeasure = (measure: number, range?: { start: number; end: number }) => {
+    if (replaying) stopTakeReplay()
+    const low = range?.start ?? measure
+    const high = range?.end ?? measure
+    const inRange = notes.filter((note) => note.measure >= low && note.measure <= high)
+    if (inRange.length === 0) return
+    const startBeat = Math.min(...inRange.map((note) => note.beat))
+    const endSoundBeat = Math.max(...inRange.map((note) => note.beat + note.duration)) - 0.02
+    void listenRef.current?.playRange(startBeat, Math.max(startBeat + 0.25, endSoundBeat))
+  }
   /** One bar picked means its phrase; several mean exactly those bars. */
   const pickBars = (start: number, end: number) => (start === end ? practiceAround(start) : loopBars(start, end))
   const phraseOrigin = firstFullBar(onsets(notes), quarterBeatsPerMeasureAt(parsed.score?.timeSignatures ?? [], 0, parsed.score?.timeSignature ?? { beats: 4, beatType: 4 }))
@@ -1259,7 +1325,11 @@ export function PracticeApp() {
                     }}
                     canReplay={Boolean(practice.lastTake)}
                     replaying={replaying}
+                    replayingMeasure={replayingMeasure}
                     onReplay={() => void toggleTakeReplay()}
+                    onReplayMeasure={(measure, range) => void replayMeasure(measure, range)}
+                    onDemoMeasure={demoMeasure}
+                    onApplyDrill={applyDrill}
                     onUseTempo={(nextBpm) => {
                       setBpm(nextBpm)
                       setMode('rhythm')

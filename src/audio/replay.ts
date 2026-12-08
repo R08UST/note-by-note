@@ -119,3 +119,72 @@ export function pitchesAtReplayMs(replay: CompiledReplay, elapsedMs: number): nu
   }
   return result
 }
+
+const SLICE_LEAD_MS = 180
+const SLICE_BOUNDARY_GAP_MS = 20
+
+/**
+ * Extracts the portion of a compiled replay covering `[startBeat, endBeat]` so the
+ * player can listen back to a single weak bar without replaying the whole take.
+ */
+export function sliceReplay(replay: CompiledReplay, startBeat: number, endBeat: number): CompiledReplay {
+  const low = Math.min(startBeat, endBeat)
+  const high = Math.max(startBeat, endBeat)
+  const inside = replay.beats.filter((anchor) => anchor.beat >= low - 1e-3 && anchor.beat <= high + 1e-3)
+  if (inside.length === 0) {
+    return { notes: [], pedals: [], beats: [], startBeat: low, durationMs: 0 }
+  }
+  const firstMs = inside[0]!.timeMs
+  const lastMs = inside[inside.length - 1]!.timeMs
+
+  let prevMs: number | null = null
+  let nextMs: number | null = null
+  for (const anchor of replay.beats) {
+    if (anchor.beat < low - 1e-3 && anchor.timeMs < firstMs - SLICE_BOUNDARY_GAP_MS) {
+      prevMs = anchor.timeMs
+    } else if (anchor.beat > high + 1e-3 && anchor.timeMs > lastMs + SLICE_BOUNDARY_GAP_MS && nextMs == null) {
+      nextMs = anchor.timeMs
+    }
+  }
+
+  let windowStart = Math.max(0, firstMs - SLICE_LEAD_MS)
+  if (prevMs != null) windowStart = Math.max(windowStart, prevMs + SLICE_BOUNDARY_GAP_MS)
+  const windowEnd = nextMs != null ? Math.max(lastMs + 150, nextMs - SLICE_BOUNDARY_GAP_MS) : replay.durationMs
+
+  const rawNotes = replay.notes.filter((note) => note.startMs >= windowStart && note.startMs <= windowEnd)
+  if (rawNotes.length === 0) {
+    return { notes: [], pedals: [], beats: [], startBeat: low, durationMs: 0 }
+  }
+  const originMs = rawNotes[0]!.startMs
+  const maxEndMs = Math.max(windowEnd - originMs, 0) + TAIL_MS
+  const notes: ReplayNote[] = rawNotes.map((note) => ({
+    ...note,
+    startMs: Math.max(0, note.startMs - originMs),
+    endMs: Math.min(maxEndMs, Math.max(note.startMs - originMs + MIN_HOLD_MS, note.endMs - originMs)),
+  }))
+  const durationMs = notes.reduce((max, note) => Math.max(max, note.endMs), 0) + TAIL_MS
+
+  const pedals: ReplayPedal[] = []
+  let downAtStart = false
+  for (const entry of replay.pedals) {
+    const t = entry.timeMs - originMs
+    if (t <= 0) {
+      downAtStart = entry.down
+    } else if (t <= durationMs) {
+      if (downAtStart && pedals.length === 0) {
+        pedals.push({ timeMs: 0, down: true })
+        downAtStart = false
+      }
+      pedals.push({ timeMs: t, down: entry.down })
+    }
+  }
+  if (downAtStart) pedals.push({ timeMs: 0, down: true })
+  if (pedals.at(-1)?.down) pedals.push({ timeMs: durationMs, down: false })
+
+  const beats = inside.map((anchor) => ({
+    timeMs: Math.max(0, anchor.timeMs - originMs),
+    beat: anchor.beat,
+  }))
+
+  return { notes, pedals, beats, startBeat: inside[0]!.beat, durationMs }
+}

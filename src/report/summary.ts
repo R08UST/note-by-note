@@ -1,5 +1,6 @@
 import { isOnTime } from '../judge/judge'
 import { BEGINNER_TOLERANCE, type Hand, type Judgement, type ScoreNote } from '../judge/types'
+import type { RunDiagnosis } from './diagnose'
 import type { ExpressionReport } from './expression'
 import type { FreeTempoReport } from './freeTempo'
 
@@ -87,6 +88,8 @@ export interface RunSummary {
   freeTempo?: FreeTempoReport
   /** Present on wait-mode runs: the same analysis, used only to find where the player hesitated. */
   flow?: FreeTempoReport
+  /** Root-cause diagnosis per measure and across the run, plus tailored drill setups. */
+  diagnosis?: RunDiagnosis
 }
 
 /** ponytail: the nearest written pitch guesses the hand of a stray key; crossed hands can fool it. */

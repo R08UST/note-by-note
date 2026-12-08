@@ -7,8 +7,9 @@ import type { PracticeMode } from '../modes/practiceMode'
 import { RhythmMode } from '../modes/rhythmMode'
 import { markNotes } from '../modes/marks'
 import { WaitMode } from '../modes/waitMode'
-import { entryClock, notesInBeats, shiftNotes, type BeatSpan } from '../modes/span'
+import { entryClock, firstFullBar, notesInBeats, onsets, shiftNotes, type BeatSpan } from '../modes/span'
 import type { RecordedTake } from '../audio/replay'
+import { diagnoseRun } from '../report/diagnose'
 import { analyzeExpression } from '../report/expression'
 import { analyzeFreeTempo, estimateRecentBpm } from '../report/freeTempo'
 import { summarize, type RunSummary } from '../report/summary'
@@ -296,7 +297,7 @@ export function usePractice({
       pedal: pedalRef.current,
       measureTimes,
     })
-    const report: RunSummary = {
+    const baseWithMetrics: RunSummary = {
       ...(engine instanceof FreeMode
         ? { ...baseReport, freeTempo: analyzeFreeTempo(runRef.current.notes, engine.hitTimes) }
         : engine instanceof WaitMode
@@ -304,6 +305,23 @@ export function usePractice({
           : baseReport),
       ...(expressionReport && { expression: expressionReport }),
     }
+    const pieceNotes = optionsRef.current.notes
+    const pieceFirstBar = pieceNotes.length > 0 ? Math.min(...pieceNotes.map((note) => note.measure)) : 1
+    const pieceLastBar = pieceNotes.length > 0 ? Math.max(...pieceNotes.map((note) => note.measure)) : pieceFirstBar
+    const beatsPerBar = quarterBeatsPerMeasureAt(optionsRef.current.timeSignatures, 0, optionsRef.current.timeSignature)
+    const originBar = pieceNotes.length > 0 ? firstFullBar(onsets(pieceNotes), beatsPerBar) : pieceFirstBar
+    const diagnosis = diagnoseRun({
+      notes: runRef.current.notes,
+      judgements: judgementsRef.current,
+      hitTimes: engine instanceof FreeMode || engine instanceof WaitMode ? engine.hitTimes : undefined,
+      summary: baseWithMetrics,
+      mode: runRef.current.mode,
+      bpm: runRef.current.bpm,
+      firstMeasure: pieceFirstBar,
+      lastMeasure: pieceLastBar,
+      phraseOrigin: originBar,
+    })
+    const report: RunSummary = { ...baseWithMetrics, diagnosis }
     if (eventsRef.current.some((event) => event.type === 'on')) {
       setLastTake({
         events: [...eventsRef.current],

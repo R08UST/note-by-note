@@ -11,6 +11,8 @@ export interface ListenHandle {
   playing(): boolean
   /** Jump the running demo to `beat`. Returns false when nothing is playing. */
   seek(beat: number): boolean
+  /** Play a one-shot excerpt `[startBeat, endBeat]` without changing the loop setting. */
+  playRange(startBeat: number, endBeat: number): Promise<boolean>
   /** Silence the demo, for a piece that is about to be replaced. */
   stop(): void
 }
@@ -184,6 +186,7 @@ export function ListenBar({ notes, pieceId = '', startBeat, rangeStart, rangeEnd
   useImperativeHandle(ref, () => ({
     playing: () => playingRef.current,
     seek: seekTo,
+    playRange: (from, to) => play({ startBeat: Math.min(from, to), endBeat: Math.max(from, to), loop: false }),
     stop,
   }))
   const extras: ReactNode = (

@@ -291,10 +291,50 @@ input[type="range"] {
 .free-metrics.beat-split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .weak-spots { margin-top: 8px; border-top: 1px solid #ddd0bb; padding-top: 6px; }
 .weak-title { margin: 0 0 4px; color: #7b6b5b; font-size: 0.72rem; letter-spacing: 0.04em; }
-.weak-spots ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.weak-spots ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 5px; }
 .weak-spots li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 0.84rem; }
 .weak-spots li span { flex: 1 1 12em; color: #5e5146; }
 .weak-spots li .button { padding: 2px 8px; font-size: 0.76rem; }
+.weak-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.weak-example {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--paper-shade);
+  color: #7c3821;
+  font-size: 0.76rem;
+}
+.weak-drill-btn { border-color: #d9a04c; color: #6b4a1d; font-weight: 600; }
+.weak-delta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0 0 6px;
+  font-size: 0.8rem;
+  color: #5e5146;
+}
+.weak-delta .delta-good { color: var(--moss); font-weight: 600; }
+.weak-delta .delta-bad { color: #b5562f; font-weight: 600; }
+.weak-findings {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  list-style: none;
+  border-radius: 8px;
+  background: var(--paper-shade);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.weak-findings li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 0.8rem;
+  color: #5e5146;
+}
+.weak-findings li span { flex: 1 1 14em; }
 .trouble-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 8px; font-size: 0.8rem; color: #7b6b5b; }
 .trouble-bar .button { padding: 2px 10px; font-size: 0.8rem; }
 .coach { margin: 4px 0 8px; font-size: 0.84rem; color: #5e5146; }

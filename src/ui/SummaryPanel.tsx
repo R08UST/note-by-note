@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { compareRuns, type DrillAction, type MeasureDiagnosis } from '../report/diagnose'
 import { measureReach, type BeatBucketSummary, type RunSummary } from '../report/summary'
 import {
   findWeakSpots,
@@ -6,6 +7,7 @@ import {
   weakHistory,
   weakSpotAdvice,
   type WeakHistoryRun,
+  type WeakSpot,
 } from '../report/weakSpots'
 
 interface SummaryPanelProps {
@@ -17,14 +19,22 @@ interface SummaryPanelProps {
   onClose?: () => void
   onJump?: (measure: number) => void
   onPracticeAround?: (measure: number) => void
+  /** Apply a root-cause drill (range, hand, mode, BPM, metronome subdivision). */
+  onApplyDrill?: (drill: DrillAction) => void
   onUseTempo?: (bpm: number) => void
   canReplay?: boolean
   replaying?: boolean
+  /** Measure currently being replayed from the last take, or null when replaying the whole take or idle. */
+  replayingMeasure?: number | null
   onReplay?: () => void
+  /** Replay just this measure (or drill range) from the take that just finished. */
+  onReplayMeasure?: (measure: number, range?: { start: number; end: number }) => void
+  /** Play the score demo for just this measure (or drill range) to compare by ear. */
+  onDemoMeasure?: (measure: number, range?: { start: number; end: number }) => void
   /** Wait mode sends a wrong key back to the start of its bar, which drops that bar's hits. */
   rewindsOnError?: boolean
   /** Recent saved runs of this piece, newest first, starting with this one once it is saved. */
-  history?: readonly WeakHistoryRun[]
+  history?: readonly (WeakHistoryRun & { hitRate?: number })[]
   /** The bar strip, shown under the weak bars. */
   children?: ReactNode
 }
@@ -54,10 +64,14 @@ export function SummaryPanel({
   onClose,
   onJump,
   onPracticeAround,
+  onApplyDrill,
   onUseTempo,
   canReplay = false,
   replaying = false,
+  replayingMeasure = null,
   onReplay,
+  onReplayMeasure,
+  onDemoMeasure,
   rewindsOnError = false,
   history = [],
   children,
@@ -70,15 +84,39 @@ export function SummaryPanel({
   const free = summary.freeTempo
   const weakSpots = findWeakSpots(summary)
   const advice = weakSpotAdvice(summary, weakSpots)
+  const diagnosis = summary.diagnosis
+  // Include measures flagged only for hand-sync or pedal blur when they are not already in weakSpots.
+  const weakSet = new Set(weakSpots.map((spot) => spot.measure))
+  const extraDiagnosed: MeasureDiagnosis[] = diagnosis
+    ? Object.values(diagnosis.byMeasure)
+        .filter((item) => !weakSet.has(item.measure) && (item.cause === 'hand-sync' || item.cause === 'pedal'))
+        .sort((a, b) => a.measure - b.measure)
+        .slice(0, Math.max(0, 5 - weakSpots.length))
+    : []
+  const focusRows: Array<{ measure: number; spot?: WeakSpot; diag?: MeasureDiagnosis }> = [
+    ...weakSpots.map((spot) => ({ measure: spot.measure, spot, diag: diagnosis?.byMeasure[spot.measure] })),
+    ...extraDiagnosed.map((diag) => ({ measure: diag.measure, diag })),
+  ]
+  const findings = diagnosis?.findings ?? []
   // Until this run is saved, the history does not include it yet.
   const runs = saved ? history : []
   const recurring = weakHistory(runs)
   const improved = improvedMeasures(runs)
+  const previousPass = passes.length >= 2 ? passes[passes.length - 2] : undefined
+  const previousSaved = !previousPass && saved && history.length >= 2 ? history[1] : undefined
+  const comparison = compareRuns({
+    currentSummary: summary,
+    currentWeak: weakSpots.map((spot) => spot.measure),
+    previousSummary: previousPass,
+    previousHistory: previousSaved,
+  })
   const played = summary.hits + summary.wrongs + summary.misses > 0
   const driftText = formatDrift(free?.driftBpm ?? null)
   const clampedBpm = free?.bpm != null ? Math.min(160, Math.max(40, free.bpm)) : null
   const reach = measureReach(summary.errorsPerMeasure)
   const stoppedEarly = reach.total > 0 && reach.reached < reach.total
+  const topDrillTip = focusRows[0]?.diag?.drill?.tip
+  const tipsToShow = topDrillTip ? [topDrillTip, ...advice.slice(1)] : advice
   return (
     <section className={collapsed ? 'summary is-collapsed' : 'summary'} aria-label="这次成绩">
       <div className="summary-head">
@@ -211,36 +249,129 @@ export function SummaryPanel({
       )}
       {!collapsed && played && (
         <div className="weak-spots" aria-label="最该练的小节">
-          {weakSpots.length === 0 ? (
+          {comparison && (
+            <p className="weak-delta">
+              <strong>比上一遍</strong>
+              {Math.abs(comparison.hitRateDelta) >= 0.03 && (
+                <span className={comparison.hitRateDelta > 0 ? 'delta-good' : 'delta-bad'}>
+                  命中率 {comparison.hitRateDelta > 0 ? '+' : ''}
+                  {Math.round(comparison.hitRateDelta * 100)}%
+                </span>
+              )}
+              {comparison.stallDelta != null && comparison.stallDelta !== 0 && (
+                <span className={comparison.stallDelta < 0 ? 'delta-good' : 'delta-bad'}>
+                  卡顿 {comparison.stallDelta < 0 ? `少了 ${Math.abs(comparison.stallDelta)} 处` : `多了 ${comparison.stallDelta} 处`}
+                </span>
+              )}
+              {comparison.fixedMeasures.length > 0 && (
+                <span className="delta-good">刚修好：第 {comparison.fixedMeasures.join('、')} 小节</span>
+              )}
+              {comparison.stubbornMeasures.length > 0 && (
+                <span className="delta-bad">还没过：第 {comparison.stubbornMeasures.join('、')} 小节</span>
+              )}
+            </p>
+          )}
+          {focusRows.length === 0 && findings.length === 0 ? (
             <p className="free-empty">没发现明显的薄弱小节，可以试着加快一点速度。</p>
           ) : (
             <>
-              <p className="weak-title">最该练的小节</p>
-              <ol>
-                {weakSpots.map((spot) => {
-                  const past = recurring.get(spot.measure)
-                  return (
-                    <li key={spot.measure}>
-                      <strong>第 {spot.measure} 小节</strong>
-                      <span>
-                        {spot.reasons.join(' · ')}
-                        {past && past.flagged >= 2 && (
-                          <em className="weak-repeat">
-                            {' '}近 {past.played} 次有 {past.flagged} 次
-                          </em>
-                        )}
-                      </span>
-                      <button type="button" className="button ghost" onClick={() => onJump?.(spot.measure)}>
-                        跳过去
-                      </button>
-                      <button type="button" className="button ghost" onClick={() => onPracticeAround?.(spot.measure)}>
-                        循环练
-                      </button>
+              {focusRows.length > 0 && (
+                <>
+                  <p className="weak-title">最该练的小节</p>
+                  <ol>
+                    {focusRows.map(({ measure, spot, diag }) => {
+                      const past = recurring.get(measure)
+                      const parts = [...(spot?.reasons ?? [])]
+                      if (diag?.detail && !parts.some((reason) => reason.includes(diag.detail!))) {
+                        parts.push(diag.detail)
+                      }
+                      const range =
+                        diag?.drill &&
+                        (diag.cause === 'bar-join' ||
+                          diag.cause === 'pedal' ||
+                          (diag.cause === 'leap' && diag.drill.start < measure))
+                          ? { start: diag.drill.start, end: diag.drill.end }
+                          : undefined
+                      const playingThisBar = replaying && replayingMeasure === measure
+                      return (
+                        <li key={measure}>
+                          <strong>第 {measure} 小节</strong>
+                          <span>
+                            {parts.join(' · ')}
+                            {diag && diag.examples.length > 0 && (
+                              <code className="weak-example">{diag.examples.join('，')}</code>
+                            )}
+                            {past && past.flagged >= 2 && (
+                              <em className="weak-repeat">
+                                {' '}近 {past.played} 次有 {past.flagged} 次
+                              </em>
+                            )}
+                          </span>
+                          <div className="weak-actions">
+                            {canReplay && onReplayMeasure && (
+                              <button
+                                type="button"
+                                className={playingThisBar ? 'button stop' : 'button ghost'}
+                                title="只听刚才这一小节自己是怎么弹的"
+                                onClick={() => onReplayMeasure(measure, range)}
+                              >
+                                {playingThisBar ? '停' : '听刚才'}
+                              </button>
+                            )}
+                            {onDemoMeasure && (
+                              <button
+                                type="button"
+                                className="button ghost"
+                                title="听这一小节的标准示范，和刚才对比"
+                                onClick={() => onDemoMeasure(measure, range)}
+                              >
+                                听示范
+                              </button>
+                            )}
+                            <button type="button" className="button ghost" onClick={() => onJump?.(measure)}>
+                              跳过去
+                            </button>
+                            {diag?.drill && onApplyDrill ? (
+                              <button
+                                type="button"
+                                className="button ghost weak-drill-btn"
+                                title={diag.drill.tip}
+                                onClick={() => onApplyDrill(diag.drill!)}
+                              >
+                                {diag.drill.label}
+                              </button>
+                            ) : (
+                              <button type="button" className="button ghost" onClick={() => onPracticeAround?.(measure)}>
+                                循环练
+                              </button>
+                            )}
+                          </div>
+                        </li>
+                      )
+                    })}
+                  </ol>
+                </>
+              )}
+              {findings.length > 0 && (
+                <ul className="weak-findings" aria-label="整遍规律">
+                  {findings.map((finding) => (
+                    <li key={finding.kind}>
+                      <span>{finding.text}</span>
+                      {finding.action && onApplyDrill && (
+                        <button
+                          type="button"
+                          className="button ghost weak-drill-btn"
+                          title={finding.action.tip}
+                          onClick={() => onApplyDrill(finding.action!)}
+                        >
+                          {finding.action.label}
+                        </button>
+                      )}
                     </li>
-                  )
-                })}
-              </ol>
-              {advice.map((tip) => (
+                  ))}
+                </ul>
+              )}
+              {tipsToShow.map((tip) => (
                 <p key={tip} className="weak-advice">
                   {tip}
                 </p>
