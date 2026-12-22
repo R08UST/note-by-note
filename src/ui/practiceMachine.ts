@@ -7,6 +7,8 @@ export type PracticeEvent =
   | { type: 'loop'; mode: PracticeRunMode }
   | { type: 'countin-done' }
   | { type: 'finish' }
+  /** Stopped before anything was played: there is no result to show. */
+  | { type: 'cancel' }
 
 /**
  * Seeking and looping stay inside the run.
@@ -22,6 +24,7 @@ export function practiceTransition(status: PracticeStatus, event: PracticeEvent)
     return event.mode === 'rhythm' ? 'countin' : 'playing'
   }
   if (event.type === 'countin-done') return status === 'countin' ? 'playing' : status
+  if (event.type === 'cancel') return 'idle'
   if (event.type === 'finish') {
     if (status === 'idle' || status === 'finished') return status
     return 'finished'

@@ -128,6 +128,8 @@ export interface Judgement {
   offsetMs?: number
   /** Bar a wrong key belongs to when it took no written note (wait mode), so the report can place it. */
   measure?: number
+  /** The written note a wrong key was most likely meant for: the nearest one the cursor was waiting on (wait mode). */
+  wantedId?: string
 }
 
 /** Beginner timing defaults used by the judge and the rhythm-mode copy. */

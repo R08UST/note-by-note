@@ -82,4 +82,41 @@ describe('score view', () => {
     expect(tracker.renders).toBe(1)
     expect(host.querySelector('[data-osmd-loads]')?.getAttribute('data-osmd-loads')).toBe('1')
   })
+
+  it('scrolls the sheet while a drag rests at the bottom edge, and selects the bars it reaches', async () => {
+    // Twenty lines of one bar, 100 px each, in a frame 300 px high.
+    host.style.overflowY = 'auto'
+    let top = 0
+    Object.defineProperty(host, 'scrollTop', { configurable: true, get: () => top, set: (value: number) => (top = Math.max(0, Math.min(1700, value))) })
+    Object.defineProperty(host, 'scrollHeight', { configurable: true, get: () => 2000 })
+    Object.defineProperty(host, 'clientHeight', { configurable: true, get: () => 300 })
+    host.getBoundingClientRect = () => new DOMRect(0, 0, 800, 300)
+    const ranges: [number, number, boolean][] = []
+    act(() => {
+      root.render(<ScoreView xml="<score/>" notes={[]} onReady={() => {}} onError={() => {}} onMeasureRange={(start, end, done) => ranges.push([start, end, done])} />)
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    const sheet = host.querySelector('.score-host')!
+    for (let bar = 1; bar <= 20; bar += 1) {
+      const group = document.createElement('div')
+      group.dataset.measure = String(bar)
+      group.getBoundingClientRect = () => new DOMRect(0, (bar - 1) * 100 - top, 800, 60)
+      sheet.appendChild(group)
+    }
+    const fire = (type: string, y: number) => sheet.dispatchEvent(new PointerEvent(type, { clientX: 100, clientY: y, pointerType: 'mouse', pointerId: 1, bubbles: true }))
+    fire('pointerdown', 120)
+    fire('pointermove', 295)
+    expect(ranges.at(-1)).toEqual([2, 4, false])
+    await vi.waitFor(() => expect(ranges.at(-1)![1]).toBeGreaterThanOrEqual(7), { timeout: 3000 })
+    fire('pointerup', 295)
+    const [start, end, done] = ranges.at(-1)!
+    expect([start, done]).toEqual([2, true])
+    expect(end).toBeGreaterThanOrEqual(7)
+    // Letting go stops the scrolling.
+    const rested = top
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    expect(top).toBe(rested)
+  })
 })

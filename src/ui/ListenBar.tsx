@@ -26,6 +26,8 @@ interface ListenBarProps {
   /** Selected range, used when loop is on. */
   rangeStart: number
   rangeEnd: number
+  /** Where playback stops when loop is off. Missing means the end of the piece. */
+  stopBeat?: number
   bpm: number
   onBpm: (bpm: number) => void
   disabled?: boolean
@@ -35,6 +37,8 @@ interface ListenBarProps {
   scoreTempo?: boolean
   onBeat: (beat: number) => void
   onPractice: () => void
+  /** The demo ended or was stopped, so the caller can put its cursor back. */
+  onIdle?: () => void
   /** Next item in the shelf. Continuous play calls this when a piece ends. */
   onNext?: () => void
   /** Practice draws these on its own keyboard. Train keeps a keyboard here. */
@@ -48,7 +52,7 @@ interface ListenBarProps {
   ref?: Ref<ListenHandle>
 }
 
-export function ListenBar({ notes, pieceId = '', startBeat, rangeStart, rangeEnd, bpm, onBpm, disabled, expression, scoreTempo = true, onBeat, onPractice, onNext, showKeyboard = true, onSounding, toolbar = false, menuHost = null, loop: sharedLoop, ref }: ListenBarProps) {
+export function ListenBar({ notes, pieceId = '', startBeat, rangeStart, rangeEnd, stopBeat, bpm, onBpm, disabled, expression, scoreTempo = true, onBeat, onPractice, onIdle, onNext, showKeyboard = true, onSounding, toolbar = false, menuHost = null, loop: sharedLoop, ref }: ListenBarProps) {
   const [playing, setPlaying] = useState(false)
   const [paused, setPaused] = useState(false)
   const [ownLoop, setLoop] = useState(false)
@@ -77,7 +81,7 @@ export function ListenBar({ notes, pieceId = '', startBeat, rangeStart, rangeEnd
   const demoPieceRef = useRef(pieceKey)
   const stopRef = useRef<() => void>(() => {})
 
-  const play = async (span: PlaybackSpan) => {
+  const play = async (span: PlaybackSpan, excerpt = false) => {
     const engine = engineRef.current ?? (await import('../audio/engine'))
     engineRef.current = engine
     const selected = notes.filter((note) => note.beat >= span.startBeat - 1e-3 && note.beat <= span.endBeat + 1e-3)
@@ -112,12 +116,16 @@ export function ListenBar({ notes, pieceId = '', startBeat, rangeStart, rangeEnd
         setPaused(false)
         setSounding({})
         onSounding?.({})
-        if (continuousRef.current && onNext) {
+        if (!excerpt && continuousRef.current && onNext) {
           // The shelf is about to swap the piece in. Ask for the new one to start
           // from its own beginning rather than the beat the old piece stopped on.
           armNext.current = true
           onNext()
-        } else setOffer(true)
+        } else {
+          // One bar heard from the report is a comparison, not a passage to offer for practice.
+          setOffer(!excerpt)
+          onIdle?.()
+        }
       },
     })
     return true
@@ -125,7 +133,7 @@ export function ListenBar({ notes, pieceId = '', startBeat, rangeStart, rangeEnd
 
   const begin = async (fromLoop: boolean) => {
     const low = fromLoop ? Math.min(rangeStart, rangeEnd) : startBeat
-    const high = fromLoop ? Math.max(rangeStart, rangeEnd) : last
+    const high = fromLoop ? Math.max(rangeStart, rangeEnd) : (stopBeat ?? last)
     return play({ startBeat: low, endBeat: high, loop: fromLoop })
   }
 
@@ -161,6 +169,7 @@ export function ListenBar({ notes, pieceId = '', startBeat, rangeStart, rangeEnd
   }
 
   const stop = () => {
+    const wasPlaying = playingRef.current
     engineRef.current?.stopDemo()
     setPlaying(false)
     playingRef.current = false
@@ -168,6 +177,7 @@ export function ListenBar({ notes, pieceId = '', startBeat, rangeStart, rangeEnd
     setOffer(false)
     setSounding({})
     onSounding?.({})
+    if (wasPlaying) onIdle?.()
   }
   stopRef.current = stop
 
@@ -186,7 +196,7 @@ export function ListenBar({ notes, pieceId = '', startBeat, rangeStart, rangeEnd
   useImperativeHandle(ref, () => ({
     playing: () => playingRef.current,
     seek: seekTo,
-    playRange: (from, to) => play({ startBeat: Math.min(from, to), endBeat: Math.max(from, to), loop: false }),
+    playRange: (from, to) => play({ startBeat: Math.min(from, to), endBeat: Math.max(from, to), loop: false }, true),
     stop,
   }))
   const extras: ReactNode = (

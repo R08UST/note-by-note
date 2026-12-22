@@ -130,3 +130,20 @@ describe('analyzeFreeTempo', () => {
   })
 })
 
+describe('analyzeFreeTempo after a slip or a break', () => {
+  const notes = Array.from({ length: 12 }, (_, i) => note({ id: `n${i}`, pitch: 60 + i, beat: i }))
+  /** 100 BPM quarters with one long gap before beat 4, the start of bar 2. */
+  const withGap = (gapMs: number) => new Map(notes.map((n, i) => [n.id, i * 600 + (i >= 4 ? gapMs : 0)]))
+
+  it('does not call the time spent on a failed try a hesitation, and ends the flow there', () => {
+    expect(analyzeFreeTempo(notes, withGap(5000)).stallMeasures).toEqual([2])
+    const report = analyzeFreeTempo(notes, withGap(5000), new Set(['n4']))
+    expect(report.stalls).toBe(0)
+    expect(report.bpm).toBe(100)
+    expect(report.longestFlowBeats).toBe(7)
+  })
+
+  it('does not call it a hesitation when the player left the keyboard', () => {
+    expect(analyzeFreeTempo(notes, withGap(120_000)).stalls).toBe(0)
+  })
+})

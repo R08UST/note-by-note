@@ -10,7 +10,7 @@ import { normalizeForOsmd } from '../score/mxl'
 import { ledgerLines, lineFor } from '../score/ghostLine'
 import { noteName } from '../score/pitch'
 import type { SheetAnnotations } from '../score/annotations'
-import { pinLineToTop, scrollCursorIntoView, systemBoxes, twoLineHeight } from './scoreScroll'
+import { dragScrollSpeed, nearestBar, pinLineToTop, scrollCursorIntoView, scrollParent, stickyTopInset, systemBoxes, twoLineHeight } from './scoreScroll'
 
 export interface ScoreHandle {
   prepare(hands: HandSelection, beat: number): void
@@ -220,6 +220,8 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
   const fitRef = useRef(1)
   const naturalRef = useRef(0)
   const readyRef = useRef(false)
+  /** Bars are being dragged over. The sheet then follows the pointer, not the line. */
+  const selectingRef = useRef(false)
   const wireRef = useRef<() => void>(() => {})
   notesRef.current = notes
   zoomRef.current = zoom
@@ -368,7 +370,11 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
       if (grace) placeCursorOnGrace(image, grace)
     }
     const element = cursor.cursorElement
-    if (element) requestAnimationFrame(() => (compactRef.current ? pinLineToTop(element) : scrollFrame(element)))
+    if (element) requestAnimationFrame(() => {
+      if (selectingRef.current) return
+      if (compactRef.current) pinLineToTop(element)
+      else scrollFrame(element)
+    })
   }
   const seekRef = useRef(seek)
   seekRef.current = seek
@@ -672,8 +678,11 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
     let to = 0
     let selecting = false
     let timer = 0
+    let raf = 0
     let x0 = 0
     let y0 = 0
+    let x = 0
+    let y = 0
     let swallowClick = false
     // By box, not by hit-testing: the blank paper between staff lines belongs to no SVG shape.
     // A finger a little above or below a staff, or between the hands' staves, still counts.
@@ -684,44 +693,90 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
       }
       return null
     }
+    /** Take the selection to the bar nearest the pointer, even between two lines or outside the frame. */
+    const extend = (frame: HTMLElement | null) => {
+      let at = y
+      if (frame) {
+        const view = frame.getBoundingClientRect()
+        at = Math.min(view.bottom - 1, Math.max(view.top + stickyTopInset(frame, view), y))
+      }
+      const bars = [...host.querySelectorAll<SVGGraphicsElement>('[data-measure]')].map((group) => {
+        const { left, right, top, bottom } = group.getBoundingClientRect()
+        return { measure: Number(group.dataset.measure), left, right, top, bottom }
+      })
+      const bar = nearestBar(bars, x, at)
+      if (bar == null || bar === to) return
+      to = bar
+      report(false)
+    }
+    /** While selecting, keep the sheet moving when the pointer rests at the top or bottom edge. A wheel scroll extends too. */
+    const follow = () => {
+      const frame = scrollParent(host)
+      if (!frame) return
+      let before = performance.now()
+      let seen = frame.scrollTop
+      // Whole pixels only reach scrollTop on some screens, so the fraction is carried over.
+      let owed = 0
+      const tick = (now: number) => {
+        if (!selecting) return
+        const view = frame.getBoundingClientRect()
+        const speed = dragScrollSpeed(y, y0, view.top + stickyTopInset(frame, view), view.bottom)
+        owed = speed === 0 ? 0 : owed + (speed * Math.min(50, Math.max(0, now - before))) / 1000
+        before = now
+        const whole = Math.trunc(owed)
+        if (whole !== 0) {
+          frame.scrollTop += whole
+          owed -= whole
+        }
+        if (frame.scrollTop !== seen) {
+          seen = frame.scrollTop
+          extend(frame)
+        }
+        raf = requestAnimationFrame(tick)
+      }
+      raf = requestAnimationFrame(tick)
+    }
     const report = (done: boolean) => {
       if (from != null) onMeasureRangeRef.current?.(Math.min(from, to), Math.max(from, to), done)
     }
     const cancel = () => {
       window.clearTimeout(timer)
+      cancelAnimationFrame(raf)
       selecting = false
+      selectingRef.current = false
       from = null
       host.classList.remove('is-selecting')
     }
     const begin = (pointerId: number) => {
       selecting = true
+      selectingRef.current = true
       host.classList.add('is-selecting')
       if (host.hasPointerCapture?.(pointerId) === false) host.setPointerCapture?.(pointerId)
       navigator.vibrate?.(10)
       report(false)
+      follow()
     }
     const down = (event: PointerEvent) => {
       if (event.button > 0 || !onMeasureRangeRef.current) return
       from = barAt(event.clientX, event.clientY)
       if (from == null) return
       to = from
-      x0 = event.clientX
-      y0 = event.clientY
+      x = x0 = event.clientX
+      y = y0 = event.clientY
       const id = event.pointerId
       if (event.pointerType !== 'mouse') timer = window.setTimeout(() => begin(id), LONG_PRESS_MS)
     }
     const move = (event: PointerEvent) => {
       if (from == null) return
+      x = event.clientX
+      y = event.clientY
       if (!selecting) {
         if (Math.hypot(event.clientX - x0, event.clientY - y0) < 8) return
         // A finger that moves before the hold is a scroll; a mouse that moves is a drag.
         if (event.pointerType !== 'mouse') return cancel()
         begin(event.pointerId)
       }
-      const bar = barAt(event.clientX, event.clientY)
-      if (bar == null || bar === to) return
-      to = bar
-      report(false)
+      extend(scrollParent(host))
     }
     const up = () => {
       if (selecting) {

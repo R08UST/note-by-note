@@ -39,6 +39,38 @@ export function measureReach(reports: readonly MeasureReport[]): { reached: numb
   return { reached: reachedBars.length, total: reports.length, last: reachedBars.at(-1)?.measure ?? null }
 }
 
+/** Bars played through without an error, out of the bars reached. */
+export function cleanBars(reports: readonly { errors: number; played?: number }[]): { clean: number; reached: number } {
+  const reached = reports.filter((row) => row.played === undefined || row.played > 0 || row.errors > 0)
+  return { clean: reached.filter((row) => row.errors === 0).length, reached: reached.length }
+}
+
+/**
+ * Whether a loop pass was good enough to move on. Waiting for each note forgives everything, so there
+ * the hit rate stays above 90% even in a pass full of stops. Those passes count slips and hesitations
+ * instead, and may have one for every four bars. ponytail: the allowance is a teaching guess.
+ */
+export function isCleanPass(summary: RunSummary): boolean {
+  const pace = summary.freeTempo ?? summary.flow
+  if (!pace) return summary.hitRate >= 0.9
+  const allowed = Math.max(1, Math.floor(summary.errorsPerMeasure.length / 4))
+  return summary.wrongs + summary.misses + pace.stalls <= allowed
+}
+
+/** Clean passes in a row that show a passage is learned rather than lucky once. */
+export const STEADY_PASSES = 3
+
+/** What the passes of a loop say about going on. Null while there is nothing to tell. */
+export function loopAdvice(passes: readonly RunSummary[]): string | null {
+  const clean = passes.map(isCleanPass)
+  const streak = clean.length - 1 - clean.lastIndexOf(false)
+  if (streak >= STEADY_PASSES) return `连着 ${streak} 遍都干净，这一段稳了，可以往后接，或者换「自由拍」连起来弹。`
+  if (clean.length > STEADY_PASSES && clean.includes(true)) {
+    return `${clean.length} 遍里 ${clean.filter(Boolean).length} 遍干净，还不稳。放慢一点，先连着弹干净 ${STEADY_PASSES} 遍再往后走。`
+  }
+  return null
+}
+
 export interface BeatBucketSummary {
   expected: number
   judged: number
@@ -149,7 +181,8 @@ export function summarize(
     let left = 0
     let right = 0
     for (const item of errorItems) {
-      const hand = (item.noteId ? byId.get(item.noteId)?.hand : undefined) ?? nearestHand(here, item.pitch)
+      const meantId = item.noteId ?? item.wantedId
+      const hand = (meantId ? byId.get(meantId)?.hand : undefined) ?? nearestHand(here, item.pitch)
       if (hand === 'L') left += 1
       else if (hand === 'R') right += 1
     }

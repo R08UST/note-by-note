@@ -261,6 +261,8 @@ input[type="range"] {
   padding: 8px 10px;
 }
 .summary.is-collapsed { flex-direction: row; align-items: center; gap: 12px; padding: 4px 8px; }
+.summary.is-collapsed .summary-head { flex: 1; }
+.summary.is-collapsed .summary-percent { font-size: 1.3rem; }
 .summary-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .summary-head .summary-sub { margin: 0; }
 .summary-actions { display: flex; gap: 6px; margin-left: auto; }
@@ -405,7 +407,9 @@ input[type="range"] {
 .score-host .bar-mark { fill: rgba(227, 155, 59, 0.16); }
 .score-host.is-selecting .bar-mark { fill: rgba(227, 155, 59, 0.34); }
 .summary .bar-strip { margin-top: 8px; }
-.loop-chip { white-space: nowrap; }
+/* What is being practised. Plain for the whole piece, lit when it is only a part or a loop. */
+.passage-chip { white-space: nowrap; color: var(--muted); font-size: var(--font-sm); }
+.passage-chip.is-partial { background: rgba(227, 155, 59, 0.18); border-color: var(--amber); color: var(--ink); font-weight: 600; }
 .weak-repeat { color: #b5562f; font-style: normal; font-weight: 600; }
 .weak-advice { margin: 6px 0 0; font-size: 0.8rem; color: #5e5146; }
 .summary-measures ol { display: flex; gap: 6px; list-style: none; margin: 8px 0 0; padding: 0; flex-wrap: wrap; }
@@ -842,7 +846,7 @@ input[type="range"] {
 }
 .toolbar-group { display: inline-flex; align-items: center; gap: var(--space-1); }
 .toolbar-sep { width: 1px; height: 20px; background: var(--line); flex: none; }
-.toolbar .start-measure input[type="number"] { width: 3.2rem; }
+.toolbar .measure-field input { width: 2.8rem; text-align: center; }
 .toolbar .control-hint { display: none; }
 .toolbar .listen-bar.is-toolbar { display: inline-flex; align-items: center; gap: var(--space-1); flex-wrap: wrap; }
 .more-menu { position: relative; }

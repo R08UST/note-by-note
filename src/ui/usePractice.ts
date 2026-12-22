@@ -12,12 +12,12 @@ import type { RecordedTake } from '../audio/replay'
 import { diagnoseRun } from '../report/diagnose'
 import { analyzeExpression } from '../report/expression'
 import { analyzeFreeTempo, estimateRecentBpm } from '../report/freeTempo'
-import { summarize, type RunSummary } from '../report/summary'
+import { isCleanPass, summarize, type RunSummary } from '../report/summary'
 import type { TimeSignature, TimeSignatureChange } from '../score/parseMusicXml'
 import { quarterBeatsPerMeasureAt } from '../score/parseMusicXml'
 import { recentRuns, saveRun, type RunRecord, type TakeContext, type TakeRecord } from '../storage/db'
 import { sendTake } from '../storage/upload'
-import { findWeakSpots } from '../report/weakSpots'
+import { findWeakSpots, slipsOf } from '../report/weakSpots'
 
 /**
  * Saved runs of the piece kept for the weak-spot history. Each measure looks back over
@@ -49,12 +49,17 @@ interface PracticeOptions {
   timeSignatures?: readonly TimeSignatureChange[]
   scoreRef: RefObject<ScoreHandle | null>
   loop: boolean
-  /** Inclusive onset span. Both hands at one beat are one step. */
+  /** Inclusive onset span of the next run, from the start point. Both hands at one beat are one step. */
   span: BeatSpan
+  /** The whole passage. A loop goes back to its beginning, wherever the first pass started. */
+  loopSpan: BeatSpan
+  /** A loop pass ended and the next one starts from the beginning of the passage. */
+  onLoopPass?: () => void
   /** 0 keeps looping until Stop. */
   loopLimit: number
   ramp: boolean
-  onRamp: () => void
+  /** Asked after a clean loop pass when `ramp` is on: the tempo of the next pass. */
+  onRamp: () => number
   /** Asked after a clean loop pass: the longer span to loop next, or null to keep this one. */
   onGrow?: () => BeatSpan | null
   keyboardEnabled: boolean
@@ -94,6 +99,8 @@ export function usePractice({
   scoreRef,
   loop,
   span,
+  loopSpan,
+  onLoopPass,
   loopLimit,
   ramp,
   onRamp,
@@ -161,6 +168,8 @@ export function usePractice({
     timeSignatures,
     loop,
     span,
+    loopSpan,
+    onLoopPass,
     loopLimit,
     ramp,
     onRamp,
@@ -170,7 +179,7 @@ export function usePractice({
     metroMode,
     takeContext,
   })
-  optionsRef.current = { notes, pieceId, pieceTitle, bpm, hands, mode, latencyOffsetMs, timeSignature, timeSignatures, loop, span, loopLimit, ramp, onRamp, onGrow, resetOnError, honorMarks, metroMode, takeContext }
+  optionsRef.current = { notes, pieceId, pieceTitle, bpm, hands, mode, latencyOffsetMs, timeSignature, timeSignatures, loop, span, loopSpan, onLoopPass, loopLimit, ramp, onRamp, onGrow, resetOnError, honorMarks, metroMode, takeContext }
   const startRef = useRef<(keepPasses?: boolean) => Promise<void>>(async () => {})
   const launchRef = useRef<(keepPasses: boolean, seamless: boolean) => Promise<void>>(async () => {})
   const runIdRef = useRef(0)
@@ -269,6 +278,22 @@ export function usePractice({
     stopMetronome()
     if (rafRef.current) cancelAnimationFrame(rafRef.current)
     rafRef.current = 0
+    if (judgementsRef.current.length === 0 || !eventsRef.current.some((event) => event.type === 'on')) {
+      // No key was played. An empty 0% report would only hide the last real one, so nothing is recorded.
+      finishingRef.current = false
+      if (reason === 'done' && optionsRef.current.loop) {
+        optionsRef.current = { ...optionsRef.current, span: optionsRef.current.loopSpan }
+        optionsRef.current.onLoopPass?.()
+        void launchRef.current(true, true)
+        return
+      }
+      setCurrent([])
+      setCountBeat(null)
+      setLiveBpm(null)
+      engineRef.current = null
+      setRunStatus(practiceTransition(statusRef.current, { type: passesRef.current.length > 0 ? 'finish' : 'cancel' }))
+      return
+    }
     const baseReport = summarize(runRef.current.notes, judgementsRef.current, runRef.current.perfectMs)
     const measureTimes = new Map<number, number>()
     const beatAnchors: { timeMs: number; beat: number }[] = []
@@ -301,7 +326,7 @@ export function usePractice({
       ...(engine instanceof FreeMode
         ? { ...baseReport, freeTempo: analyzeFreeTempo(runRef.current.notes, engine.hitTimes) }
         : engine instanceof WaitMode
-          ? { ...baseReport, flow: analyzeFreeTempo(runRef.current.notes, engine.hitTimes) }
+          ? { ...baseReport, flow: analyzeFreeTempo(runRef.current.notes, engine.hitTimes, engine.restarted) }
           : baseReport),
       ...(expressionReport && { expression: expressionReport }),
     }
@@ -322,7 +347,9 @@ export function usePractice({
       phraseOrigin: originBar,
     })
     const report: RunSummary = { ...baseWithMetrics, diagnosis }
-    if (eventsRef.current.some((event) => event.type === 'on')) {
+    // Stopping a loop soon after a new pass began should show the last full pass, not the few notes after it.
+    const barelyBegun = reason === 'stop' && passesRef.current.length > 0 && (report.hits + report.misses) * 2 < report.expected
+    if (!barelyBegun) {
       setLastTake({
         events: [...eventsRef.current],
         pedal: [...pedalRef.current],
@@ -336,7 +363,7 @@ export function usePractice({
       options.loop &&
       (options.loopLimit === 0 || passesRef.current.length + 1 < options.loopLimit)
     const weak = findWeakSpots(report, 8)
-    if (takeRef.current && judgementsRef.current.length > 0) {
+    if (takeRef.current) {
       void sendTake({
         ...takeRef.current,
         createdAt: Date.now(),
@@ -357,63 +384,60 @@ export function usePractice({
         },
       })
     }
+    // Every pass is a run of its own in the history, so a long loop counts for the bars it covered.
+    const bars = runRef.current.notes.map((note) => note.measure)
+    const record: RunRecord = {
+      pieceId: runRef.current.pieceId,
+      title: options.pieceTitle,
+      createdAt: Date.now(),
+      hitRate: report.hitRate,
+      meanOffsetMs: report.meanOffsetMs,
+      mode: runRef.current.mode,
+      errorsPerMeasure: report.errorsPerMeasure,
+      bpm: report.freeTempo ? (report.freeTempo.bpm ?? undefined) : runRef.current.bpm,
+      hands: takeRef.current?.hands ?? options.hands,
+      ...(bars.length > 0 && { measures: { start: Math.min(...bars), end: Math.max(...bars) } }),
+      ...(report.freeTempo && {
+        fluency: report.freeTempo.fluency,
+        stability: report.freeTempo.stability,
+      }),
+      weakMeasures: weak.map((spot) => spot.measure),
+      spots: weak.map(({ measure, kind, hand }) => ({ measure, kind, hand })),
+      ...(engine instanceof WaitMode && { slips: slipsOf(runRef.current.notes, judgementsRef.current) }),
+    }
+    savedAtRef.current = record.createdAt
+    savedPieceRef.current = record.pieceId
+    void saveRun(record)
+    setHistory((prev) => [record, ...prev].slice(0, HISTORY_RUNS))
     if (continuing) {
       const nextPasses = [...passesRef.current, report]
       passesRef.current = nextPasses
       setPasses(nextPasses)
       setSummary(report)
-      if (report.hitRate >= 0.9) {
-        if (options.ramp) options.onRamp()
-        // The next pass launches before React renders the longer span, so hand it over here.
-        const grown = options.onGrow?.()
-        if (grown) optionsRef.current = { ...optionsRef.current, span: grown }
+      const clean = isCleanPass(report)
+      // The next pass launches before React renders these, so hand them over here.
+      optionsRef.current = {
+        ...optionsRef.current,
+        span: (clean ? options.onGrow?.() : null) ?? options.loopSpan,
+        ...(clean && options.ramp && { bpm: options.onRamp() }),
       }
+      options.onLoopPass?.()
       finishingRef.current = false
       void launchRef.current(true, true)
       return
     }
-    if (passesRef.current.length > 0 || reason === 'done') {
+    if (!barelyBegun && (passesRef.current.length > 0 || reason === 'done')) {
       const nextPasses = [...passesRef.current, report]
       passesRef.current = nextPasses
       setPasses(nextPasses)
     }
-    setSummary(report)
+    if (!barelyBegun) setSummary(report)
     setCurrent([])
     setCountBeat(null)
     setLiveBpm(null)
     engineRef.current = null
     setRunStatus(practiceTransition(statusRef.current, { type: 'finish' }))
     finishingRef.current = false
-    if (judgementsRef.current.length > 0) {
-      const bars = runRef.current.notes.map((note) => note.measure)
-      const record: RunRecord = {
-        pieceId: runRef.current.pieceId,
-        title: optionsRef.current.pieceTitle,
-        createdAt: Date.now(),
-        hitRate: report.hitRate,
-        meanOffsetMs: report.meanOffsetMs,
-        mode: runRef.current.mode,
-        errorsPerMeasure: report.errorsPerMeasure,
-        bpm: report.freeTempo ? (report.freeTempo.bpm ?? undefined) : runRef.current.bpm,
-        hands: optionsRef.current.hands,
-        ...(bars.length > 0 && { measures: { start: Math.min(...bars), end: Math.max(...bars) } }),
-        ...(report.freeTempo && {
-          fluency: report.freeTempo.fluency,
-          stability: report.freeTempo.stability,
-        }),
-        weakMeasures: weak.map((spot) => spot.measure),
-        spots: weak.map(({ measure, kind, hand }) => ({ measure, kind, hand })),
-      }
-      savedAtRef.current = record.createdAt
-      savedPieceRef.current = record.pieceId
-      void saveRun(record)
-      setHistory((prev) => [record, ...prev].slice(0, HISTORY_RUNS))
-    }
-    if (reason === 'done' && optionsRef.current.loop) {
-      window.setTimeout(() => {
-        if (statusRef.current === 'finished' && optionsRef.current.loop) void startRef.current()
-      }, 350)
-    }
   }
 
   const finishRef = useRef(finish)
@@ -562,6 +586,8 @@ export function usePractice({
     setStatus('idle')
     setJudgements([])
     setSummary(null)
+    passesRef.current = []
+    setPasses([])
     setLastTake(null)
     setLast(null)
     setCurrent([])
@@ -611,7 +637,6 @@ export function usePractice({
     pedalRef.current = []
     hintsRef.current = 0
     setJudgements([])
-    if (!seamless) setSummary(null)
     setLast(null)
     setLiveBpm(null)
     finishingRef.current = false
@@ -731,8 +756,9 @@ export function usePractice({
 
   const start = (keepPasses = false) => launch(keepPasses, false)
 
-  const seek = (span?: BeatSpan) => {
-    if (span) optionsRef.current = { ...optionsRef.current, span }
+  /** Restart the running take on `span`, with any settings that changed in the same click and are not rendered yet. */
+  const seek = (span?: BeatSpan, setup?: Partial<{ hands: HandSelection; mode: PracticeMode; bpm: number; metroMode: MetronomeMode }>) => {
+    optionsRef.current = { ...optionsRef.current, ...setup, ...(span && { span }) }
     if (statusRef.current !== 'playing' && statusRef.current !== 'countin') return
     void launch(true, true)
   }

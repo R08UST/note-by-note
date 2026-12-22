@@ -1,4 +1,5 @@
-import type { Hand } from '../judge/types'
+import type { Hand, Judgement, ScoreNote } from '../judge/types'
+import { noteName } from '../score/pitch'
 import type { FreeTempoMeasure } from './freeTempo'
 import { measureTone, type MeasureReport, type MeasureTone, type RunSummary } from './summary'
 
@@ -165,8 +166,53 @@ export interface SavedSpot {
   hand: Hand | null
 }
 
+/** A wrong key and the written note it was meant for. */
+export interface SavedSlip {
+  measure: number
+  wanted: number
+  played: number
+}
+
+/** The wrong keys of a run paired with the notes they were meant for, each pair once. */
+export function slipsOf(notes: readonly ScoreNote[], judgements: readonly Judgement[]): SavedSlip[] {
+  const byId = new Map(notes.map((note) => [note.id, note]))
+  const out = new Map<string, SavedSlip>()
+  for (const item of judgements) {
+    const wanted = item.result === 'wrong' && item.wantedId ? byId.get(item.wantedId) : undefined
+    if (!wanted || wanted.pitch === item.pitch) continue
+    out.set(`${wanted.measure}:${wanted.pitch}:${item.pitch}`, { measure: wanted.measure, wanted: wanted.pitch, played: item.pitch })
+  }
+  return [...out.values()]
+}
+
+/** Runs with the same slip before it reads as learned wrong rather than a stray finger. */
+const HABIT_RUNS = 3
+
+/**
+ * The slip that keeps coming back in a bar: the same wrong key for the same note in at least three
+ * of the latest `recent` runs (newest first) that played the bar, the newest one included.
+ */
+export function habitSlip(runs: readonly WeakHistoryRun[], measure: number, recent = 10): string | null {
+  const played = runs.filter((run) => reachedMeasure(run, measure)).slice(0, recent)
+  const counts = new Map<string, { slip: SavedSlip; times: number }>()
+  for (const run of played) {
+    for (const slip of run.slips ?? []) {
+      if (slip.measure !== measure) continue
+      const key = `${slip.wanted}:${slip.played}`
+      counts.set(key, { slip, times: (counts.get(key)?.times ?? 0) + 1 })
+    }
+  }
+  const now = new Set((played[0]?.slips ?? []).filter((slip) => slip.measure === measure).map((slip) => `${slip.wanted}:${slip.played}`))
+  const top = [...counts.entries()]
+    .filter(([key, item]) => now.has(key) && item.times >= HABIT_RUNS)
+    .sort((a, b) => b[1].times - a[1].times)[0]?.[1]
+  return top ? `总把 ${noteName(top.slip.wanted)} 弹成 ${noteName(top.slip.played)}（近 ${played.length} 次里 ${top.times} 次）` : null
+}
+
 /** What the history panel needs from a saved run. */
 export interface WeakHistoryRun {
+  /** Wrong keys with the notes they were meant for. Missing on older runs and outside wait mode. */
+  slips?: SavedSlip[]
   /** Weak spots with their kind and hand. Runs saved before it fall back to `weakMeasures`. */
   spots?: SavedSpot[]
   /** Measures flagged as weak spots. Older runs fall back to measures with errors. */
@@ -196,6 +242,14 @@ export function reachedMeasure(run: WeakHistoryRun, measure: number): boolean {
   }
   if (run.measures) return measure >= run.measures.start && measure <= run.measures.end
   return rows?.some((item) => item.measure === measure) ?? false
+}
+
+/**
+ * Whether the bar had any trouble in the run. The saved weak spots are only the worst few, so a bar
+ * missing from them is clean only when it has no errors either.
+ */
+export function wentWrong(run: WeakHistoryRun, measure: number): boolean {
+  return flaggedMeasures(run).includes(measure) || (run.errorsPerMeasure?.some((row) => row.measure === measure && row.errors > 0) ?? false)
 }
 
 const flagged = flaggedMeasures
@@ -231,10 +285,9 @@ export function weakHistory(runs: readonly WeakHistoryRun[], recent = 5): Map<nu
 export function improvedMeasures(runs: readonly WeakHistoryRun[], recent = 5): number[] {
   const [latest, ...earlier] = runs.slice(0, recent)
   if (!latest || earlier.length === 0) return []
-  const now = new Set(flagged(latest))
   const before = weakHistory(earlier, recent)
   return [...before.entries()]
-    .filter(([measure, item]) => item.flagged >= 2 && covers(latest, measure) && !now.has(measure))
+    .filter(([measure, item]) => item.flagged >= 2 && covers(latest, measure) && !wentWrong(latest, measure))
     .map(([measure]) => measure)
     .sort((a, b) => a - b)
 }

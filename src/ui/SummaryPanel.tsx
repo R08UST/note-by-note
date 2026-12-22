@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
 import { compareRuns, type DrillAction, type MeasureDiagnosis } from '../report/diagnose'
-import { measureReach, type BeatBucketSummary, type RunSummary } from '../report/summary'
+import { cleanBars, loopAdvice, measureReach, type BeatBucketSummary, type RunSummary } from '../report/summary'
 import {
   findWeakSpots,
+  habitSlip,
   improvedMeasures,
   weakHistory,
   weakSpotAdvice,
@@ -15,6 +16,8 @@ interface SummaryPanelProps {
   saved: boolean
   passes?: RunSummary[]
   collapsed?: boolean
+  /** A new pass is running, so this is the result of the one before it. */
+  stale?: boolean
   onToggleCollapsed?: () => void
   onClose?: () => void
   onJump?: (measure: number) => void
@@ -60,6 +63,7 @@ export function SummaryPanel({
   saved,
   passes = [],
   collapsed = false,
+  stale = false,
   onToggleCollapsed,
   onClose,
   onJump,
@@ -114,16 +118,22 @@ export function SummaryPanel({
   const driftText = formatDrift(free?.driftBpm ?? null)
   const clampedBpm = free?.bpm != null ? Math.min(160, Math.max(40, free.bpm)) : null
   const reach = measureReach(summary.errorsPerMeasure)
+  const bars = cleanBars(summary.errorsPerMeasure)
+  const loopTip = loopAdvice(passes)
   const stoppedEarly = reach.total > 0 && reach.reached < reach.total
   const topDrillTip = focusRows[0]?.diag?.drill?.tip
   const tipsToShow = topDrillTip ? [topDrillTip, ...advice.slice(1)] : advice
   return (
     <section className={collapsed ? 'summary is-collapsed' : 'summary'} aria-label="这次成绩">
       <div className="summary-head">
-        <p className="summary-kicker">{stoppedEarly && reach.last != null ? `停在第 ${reach.last} 小节 · 命中率` : '命中率'}</p>
+        <p className="summary-kicker">
+          {stale ? '上一遍 · ' : ''}
+          {stoppedEarly && reach.last != null ? `停在第 ${reach.last} 小节 · 命中率` : '命中率'}
+        </p>
         <p className="summary-percent">{percent}%</p>
         {!collapsed && (
           <p className="summary-sub">
+            {summary.flow ? `没弹错的小节 ${bars.clean}/${bars.reached} · ` : ''}
             {stoppedEarly ? `弹了 ${reach.reached}/${reach.total} 小节 · ` : ''}
             {summary.hits}/{summary.hits + summary.wrongs + summary.misses} 命中
             {summary.timedHits > 0 ? ` · 平均 ${mean}` : ''}
@@ -258,6 +268,12 @@ export function SummaryPanel({
                   {Math.round(comparison.hitRateDelta * 100)}%
                 </span>
               )}
+              {summary.flow && comparison.cleanBarsDelta != null && comparison.cleanBarsDelta !== 0 && (
+                <span className={comparison.cleanBarsDelta > 0 ? 'delta-good' : 'delta-bad'}>
+                  没弹错的小节 {comparison.cleanBarsDelta > 0 ? '+' : ''}
+                  {comparison.cleanBarsDelta}
+                </span>
+              )}
               {comparison.stallDelta != null && comparison.stallDelta !== 0 && (
                 <span className={comparison.stallDelta < 0 ? 'delta-good' : 'delta-bad'}>
                   卡顿 {comparison.stallDelta < 0 ? `少了 ${Math.abs(comparison.stallDelta)} 处` : `多了 ${comparison.stallDelta} 处`}
@@ -285,13 +301,9 @@ export function SummaryPanel({
                       if (diag?.detail && !parts.some((reason) => reason.includes(diag.detail!))) {
                         parts.push(diag.detail)
                       }
-                      const range =
-                        diag?.drill &&
-                        (diag.cause === 'bar-join' ||
-                          diag.cause === 'pedal' ||
-                          (diag.cause === 'leap' && diag.drill.start < measure))
-                          ? { start: diag.drill.start, end: diag.drill.end }
-                          : undefined
+                      const habit = habitSlip(runs, measure)
+                      if (habit) parts.unshift(habit)
+                      const range = diag?.drill?.focus
                       const playingThisBar = replaying && replayingMeasure === measure
                       return (
                         <li key={measure}>
@@ -328,7 +340,12 @@ export function SummaryPanel({
                                 听示范
                               </button>
                             )}
-                            <button type="button" className="button ghost" onClick={() => onJump?.(measure)}>
+                            <button
+                              type="button"
+                              className="button ghost"
+                              title="选中这一小节和前后各一小节，弹第一个音就开始"
+                              onClick={() => onJump?.(measure)}
+                            >
                               跳过去
                             </button>
                             {diag?.drill && onApplyDrill ? (
@@ -378,6 +395,7 @@ export function SummaryPanel({
               ))}
             </>
           )}
+          {loopTip && <p className="weak-advice">{loopTip}</p>}
           {improved.length > 0 && (
             <p className="weak-advice">练好了：第 {improved.join('、')} 小节之前常出问题，这次弹顺了。</p>
           )}

@@ -56,6 +56,8 @@ export const MIN_FREE_INTERVALS = 3
 export const STALL_RATIO = 1.55
 /** Extra pause beyond the expected beat duration required to count as a stall. */
 export const STALL_EXTRA_MS = 250
+/** The player left the keyboard for a pause this long, so it says nothing about the passage. */
+export const AWAY_MS = 30_000
 /** Sliding window radius (on each side) used to track local pulse during rubato. */
 const LOCAL_RADIUS = 3
 /** Extreme outlier multiple excluded from the local reference window when enough neighbours exist. */
@@ -67,6 +69,7 @@ interface PlayedOnset {
   timeMs: number
   hasFermata: boolean
   hasBreath: boolean
+  restarted: boolean
   localBeat: number | null
   hand: Hand | null
 }
@@ -79,6 +82,8 @@ interface Interval {
   deltaMs: number
   msPerBeat: number
   expressivePause: boolean
+  /** The bar was started over after a slip, or the player was away. The time is no hesitation, and no flow either. */
+  broken: boolean
 }
 
 function median(values: readonly number[]): number | null {
@@ -102,7 +107,11 @@ function clamp(value: number, low: number, high: number): number {
   return Math.min(high, Math.max(low, value))
 }
 
-function collectOnsets(notes: readonly ScoreNote[], hitTimes: ReadonlyMap<string, number>): PlayedOnset[] {
+function collectOnsets(
+  notes: readonly ScoreNote[],
+  hitTimes: ReadonlyMap<string, number>,
+  restarted?: ReadonlySet<string>,
+): PlayedOnset[] {
   const required = notes
     .filter((note) => !note.optional && !note.fromGrace && hitTimes.has(note.id))
     .sort((a, b) => a.beat - b.beat || a.measure - b.measure || a.pitch - b.pitch || a.id.localeCompare(b.id))
@@ -127,6 +136,7 @@ function collectOnsets(notes: readonly ScoreNote[], hitTimes: ReadonlyMap<string
       timeMs,
       hasFermata: group.some((note) => Boolean(note.fermata)),
       hasBreath: group.some((note) => Boolean(note.breath)),
+      restarted: group.some((note) => restarted?.has(note.id)),
       localBeat: group[0].localBeat ?? null,
       hand: group.every((note) => note.hand === group[0].hand) ? group[0].hand : null,
     })
@@ -150,6 +160,7 @@ function buildIntervals(onsets: readonly PlayedOnset[]): Interval[] {
       deltaMs,
       msPerBeat: deltaMs / deltaBeats,
       expressivePause: prev.hasFermata || prev.hasBreath,
+      broken: next.restarted || deltaMs >= AWAY_MS,
     })
   }
   return intervals
@@ -189,7 +200,7 @@ export function estimateRecentBpm(
   window = 8,
 ): number | null {
   const onsets = collectOnsets(notes, hitTimes)
-  const intervals = buildIntervals(onsets).filter((item) => !item.expressivePause)
+  const intervals = buildIntervals(onsets).filter((item) => !item.expressivePause && !item.broken)
   if (intervals.length < MIN_FREE_INTERVALS) return null
   const recent = intervals.slice(-window)
   const med = median(recent.map((item) => item.msPerBeat))
@@ -197,14 +208,19 @@ export function estimateRecentBpm(
   return Math.round(60_000 / med)
 }
 
+/**
+ * `restarted` holds the notes reached by playing a bar again after a wrong key (wait mode). Hit times
+ * are those of the last try, so the gap before such a note is the failed try, not a hesitation.
+ */
 export function analyzeFreeTempo(
   notes: readonly ScoreNote[],
   hitTimes: ReadonlyMap<string, number>,
+  restarted?: ReadonlySet<string>,
 ): FreeTempoReport {
   const measures = [...new Set(notes.filter((n) => !n.optional).map((n) => n.measure))].sort((a, b) => a - b)
-  const onsets = collectOnsets(notes, hitTimes)
+  const onsets = collectOnsets(notes, hitTimes, restarted)
   const allIntervals = buildIntervals(onsets)
-  const core = allIntervals.filter((item) => !item.expressivePause)
+  const core = allIntervals.filter((item) => !item.expressivePause && !item.broken)
 
   if (core.length < MIN_FREE_INTERVALS) {
     return {
@@ -255,7 +271,7 @@ export function analyzeFreeTempo(
   let longestFlowBeats = 0
   let currentFlow = 0
   for (const item of allIntervals) {
-    if (coreStallSet.has(item)) {
+    if (item.broken || coreStallSet.has(item)) {
       currentFlow = 0
     } else {
       currentFlow += item.deltaBeats

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Judgement, ScoreNote } from '../judge/types'
 import { analyzeFreeTempo } from './freeTempo'
 import { summarize } from './summary'
-import { findWeakSpots, improvedMeasures, troubleSpots, weakHistory, weakSpotAdvice } from './weakSpots'
+import { findWeakSpots, habitSlip, improvedMeasures, slipsOf, troubleSpots, weakHistory, weakSpotAdvice } from './weakSpots'
 
 function note(partial: Partial<ScoreNote> & Pick<ScoreNote, 'id' | 'pitch' | 'beat'>): ScoreNote {
   return { duration: 1, hand: 'R', measure: Math.floor(partial.beat / 4) + 1, localBeat: partial.beat % 4, ...partial }
@@ -112,5 +112,37 @@ describe('troubleSpots across loop practice', () => {
     // Newest first: twelve clean loop passes on bars 4–6 after three full runs that tripped on 5 and 20.
     const runs = [...Array.from({ length: 12 }, () => loop([])), whole([5, 20]), whole([5, 20]), whole([20])]
     expect(troubleSpots(runs).map((spot) => [spot.measure, spot.flagged, spot.played])).toEqual([[20, 3, 3]])
+  })
+})
+
+describe('habitSlip', () => {
+  const run = (slips: { measure: number; wanted: number; played: number }[]) => ({
+    errorsPerMeasure: [{ measure: 1, errors: slips.length, played: 4 }],
+    slips,
+  })
+  const slip = { measure: 1, wanted: 74, played: 78 }
+
+  it('names a wrong key that keeps replacing the same note', () => {
+    expect(habitSlip([run([slip]), run([]), run([slip]), run([slip])], 1)).toBe('总把 D5 弹成 F#5（近 4 次里 3 次）')
+  })
+
+  it('says nothing about a stray slip or one that is gone from the newest run', () => {
+    expect(habitSlip([run([slip]), run([]), run([slip])], 1)).toBeNull()
+    expect(habitSlip([run([]), run([slip]), run([slip]), run([slip])], 1)).toBeNull()
+  })
+
+  it('collects each pair of a run once, from the note the wrong key was meant for', () => {
+    const notes = [note({ id: 'd', pitch: 74, beat: 0 }), note({ id: 'f', pitch: 78, beat: 1 })]
+    const wrong: Judgement = { pitch: 78, result: 'wrong', measure: 1, wantedId: 'd' }
+    expect(slipsOf(notes, [wrong, wrong, { pitch: 90, result: 'wrong', measure: 1 }])).toEqual([slip])
+  })
+})
+
+describe('improvedMeasures with errors below the saved list', () => {
+  it('does not call a bar fixed when it only fell off the list of worst bars', () => {
+    const flaggedRun = { weakMeasures: [3], errorsPerMeasure: [{ measure: 3, errors: 2, played: 4 }] }
+    const latest = (errors: number) => ({ weakMeasures: [], errorsPerMeasure: [{ measure: 3, errors, played: 4 }] })
+    expect(improvedMeasures([latest(1), flaggedRun, flaggedRun])).toEqual([])
+    expect(improvedMeasures([latest(0), flaggedRun, flaggedRun])).toEqual([3])
   })
 })

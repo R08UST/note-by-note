@@ -58,6 +58,15 @@ export function stallHintDelayMs(judgements: readonly Judgement[]): number {
   return STALL_HINT_MS
 }
 
+/**
+ * Keys this close after a wrong one belong to the same press. A chord with one wrong key is one
+ * slip: once the line has gone back, its other keys must not be judged against the start of the
+ * bar. A new attempt cannot come this fast.
+ */
+export const SAME_PRESS_MS = 100
+/** A wrong key further than this from every note being waited for was not an attempt at one of them. */
+const WANTED_SEMITONES = 12
+
 export interface WaitModeOptions {
   /** On a wrong pitch, drop the current measure's hits and rewind to its first attack. */
   resetOnError?: boolean
@@ -80,6 +89,10 @@ export class WaitMode {
   private readonly _hitTimes = new Map<string, number>()
   /** Note ids whose hit was dropped by the last error reset, so the view can uncolor them. */
   private resetIds: string[] = []
+  /** Notes the player came to by starting the bar over, so the time before them is not a hesitation. */
+  private readonly _restarted = new Set<string>()
+  /** The last wrong key, and the attack it sent the line back to, or null when the line stayed. */
+  private slip: { timeMs: number; backTo: number | null } | null = null
 
   constructor(notes: ScoreNote[], options: WaitModeOptions = {}) {
     const playable: ScoreNote[] = []
@@ -101,6 +114,11 @@ export class WaitMode {
   /** Real event time (ms) of the latest hit on each written note, so the report can find hesitations. */
   get hitTimes(): ReadonlyMap<string, number> {
     return this._hitTimes
+  }
+
+  /** Notes at the start of a bar that was played again after a wrong key. */
+  get restarted(): ReadonlySet<string> {
+    return this._restarted
   }
 
   /** Ids un-hit by the most recent error reset. Cleared once read. */
@@ -149,7 +167,13 @@ export class WaitMode {
     // written note the line stands on, and a trill's alternations walk across the whole
     // note. Only the optional ones are accepted out of turn, so a written note is never
     // consumed by a key meant for another beat.
-    const direct = this.matchIn(this.groups[this.index], event.pitch)
+    const samePress = this.slip != null && event.timeMs - this.slip.timeMs < SAME_PRESS_MS
+    // After a rewind the rest of that press can at most light the bar's first attack, which the
+    // player may strike again without harm. It never counts against them.
+    if (samePress && this.slip?.backTo != null) {
+      if (this.index !== this.slip.backTo || !this.matchIn(this.groups[this.index], event.pitch)) return []
+    }
+    const direct = this.matchIn(this.groups[this.index], event.pitch) ?? this.matchUnderGrace(event.pitch)
     const marks = direct ? [] : this.nearMarks(event.pitch)
     const match = direct ?? marks.find((note) => !this.hit.has(note.id))
     if (match) {
@@ -167,11 +191,47 @@ export class WaitMode {
     // is often played one hand first and both hands after, and that second press of
     // a tone still down must not drop the hits and send the line back a measure.
     if (this.struckOnCurrentAttack(event.pitch)) return []
+    if (samePress) return []
     const measure = this.groups[this.index]?.[0]?.measure
-    const wrong: Judgement = { pitch: event.pitch, result: 'wrong', ...(measure != null && { measure }) }
+    const wantedId = this.wantedFor(event.pitch)?.id
+    const wrong: Judgement = {
+      pitch: event.pitch,
+      result: 'wrong',
+      ...(measure != null && { measure }),
+      ...(wantedId != null && { wantedId }),
+    }
     this._judgements.push(wrong)
-    if (this.resetOnError) this.rewindToMeasureStart()
+    const rewound = this.resetOnError && this.rewindToMeasureStart()
+    this.slip = { timeMs: event.timeMs, backTo: rewound ? this.index : null }
     return [wrong]
+  }
+
+  /** The note being waited for that lies nearest to a wrong key, or undefined when none is near. */
+  private wantedFor(pitch: number): ScoreNote | undefined {
+    let best: ScoreNote | undefined
+    for (const note of this.currentNotes()) {
+      const distance = Math.abs(note.pitch - pitch)
+      if (distance <= WANTED_SEMITONES && (!best || distance < Math.abs(best.pitch - pitch))) best = note
+    }
+    return best
+  }
+
+  /** The written attack that the grace note under the cursor leads into. */
+  private graceHost(): ScoreNote[] | undefined {
+    const grace = this.groups[this.index]?.[0]
+    if (!grace?.fromGrace) return undefined
+    const host = this.groups.slice(this.index + 1).find((group) => !group[0].fromGrace)
+    return host && Math.abs(host[0].beat - (grace.anchorBeat ?? grace.beat)) < 1e-3 ? host : undefined
+  }
+
+  /**
+   * The other hand may land together with the grace note or with the note it leads into. Both are
+   * ways to play it, so its notes count while the line still waits for the grace. The hand that
+   * plays the grace keeps the printed order.
+   */
+  private matchUnderGrace(pitch: number): ScoreNote | undefined {
+    const hand = this.groups[this.index]?.[0]?.hand
+    return this.matchIn(this.graceHost()?.filter((note) => note.hand !== hand), pitch)
   }
 
   private matchIn(group: ScoreNote[] | undefined, pitch: number): ScoreNote | undefined {
@@ -185,7 +245,7 @@ export class WaitMode {
    * both attacks count as "already played" instead of a wrong note.
    */
   private struckOnCurrentAttack(pitch: number): boolean {
-    for (const group of [this.groups[this.index], this.groups[this.index - 1]]) {
+    for (const group of [this.groups[this.index], this.groups[this.index - 1], this.graceHost()]) {
       if (group?.some((note) => note.pitch === pitch && this.hit.has(note.id))) return true
     }
     return false
@@ -246,15 +306,21 @@ export class WaitMode {
   /**
    * Rewind to the first attack of the current measure. Hits made in the measure
    * are dropped so the player replays it. The wrong pitch itself stays recorded.
+   * On the first attack there is nothing to go back over, so its right keys stay.
+   * Returns whether the line moved.
    */
-  private rewindToMeasureStart(): void {
+  private rewindToMeasureStart(): boolean {
     const start = this.measureStart[this.index]
-    if (start == null) return
+    if (start == null || start === this.index) return false
     const ids = new Set<string>()
-    for (let group = start; group <= this.index; group += 1) {
-      for (const note of this.groups[group]) {
+    for (const group of [...this.groups.slice(start, this.index + 1), this.graceHost() ?? []]) {
+      for (const note of group) {
         if (this.hit.delete(note.id)) ids.add(note.id)
       }
+    }
+    for (let group = start; group < this.groups.length; group += 1) {
+      for (const note of this.groups[group]) this._restarted.add(note.id)
+      if (!this.groups[group][0].fromGrace) break
     }
     const currentMeasure = this.groups[start]?.[0]?.measure
     if (currentMeasure != null) {
@@ -275,12 +341,12 @@ export class WaitMode {
         }
       }
     }
-    if (ids.size === 0 && start === this.index) return
     for (let index = this._judgements.length - 1; index >= 0; index -= 1) {
       const item = this._judgements[index]
       if (item?.noteId && ids.has(item.noteId)) this._judgements.splice(index, 1)
     }
     this.index = start
     for (const id of ids) this.resetIds.push(id)
+    return true
   }
 }

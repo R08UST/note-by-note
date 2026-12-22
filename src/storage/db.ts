@@ -3,7 +3,7 @@ import type { Judgement, PlayedEvent, ScoreNote } from '../judge/types'
 import type { HandSelection } from '../modes/hands'
 import type { PracticeMode } from '../modes/practiceMode'
 import type { RunSummary } from '../report/summary'
-import type { SavedSpot, WeakSpot } from '../report/weakSpots'
+import type { SavedSlip, SavedSpot, WeakSpot } from '../report/weakSpots'
 import type { SheetAnnotations } from '../score/annotations'
 import type { MetronomeMode } from '../transport/metronome'
 
@@ -65,6 +65,8 @@ export interface RunRecord {
   weakMeasures?: number[]
   /** The same weak spots with what went wrong and in which hand. Missing on older runs. */
   spots?: SavedSpot[]
+  /** Wrong keys with the notes they were meant for (wait mode). Missing on older runs. */
+  slips?: SavedSlip[]
 }
 
 export type UserLevel = '' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5'
@@ -105,17 +107,13 @@ export interface TrainRunRecord {
   velocitySpread?: number | null
 }
 
+/** Loop settings of a piece. The passage itself is not kept, so a piece always opens whole. */
 export interface PracticeRangeRecord {
   pieceId: string
-  start: number
-  end: number
   loops: number
   ramp: boolean
   /** A clean loop pass adds the next phrase to the passage. Missing means on. */
   grow?: boolean
-  /** Onset the passage starts on. Missing on ranges saved before note-level selection. */
-  startBeat?: number
-  endBeat?: number
 }
 
 export interface BankMarkRecord {

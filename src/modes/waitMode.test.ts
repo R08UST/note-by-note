@@ -27,7 +27,7 @@ describe('WaitMode', () => {
 
   it('flags a wrong pitch and does not advance or consume the written note', () => {
     const mode = new WaitMode([note({ id: 'c', pitch: 60, beat: 0 })])
-    expect(mode.push(on(62))[0]).toEqual({ pitch: 62, result: 'wrong', measure: 1 })
+    expect(mode.push(on(62))[0]).toEqual({ pitch: 62, result: 'wrong', measure: 1, wantedId: 'c' })
     expect(mode.cursorBeat()).toBe(0)
     expect(mode.push(on(60))[0]).toMatchObject({ noteId: 'c', result: 'hit' })
     expect(mode.done()).toBe(true)
@@ -103,7 +103,7 @@ describe('WaitMode', () => {
     expect(mode.push(on(62))[0]).toMatchObject({ noteId: 'b', result: 'hit' })
     expect(mode.cursorBeat()).toBe(2)
     // A wrong pitch rewinds to the first note of the measure and drops the hits.
-    expect(mode.push(on(70))[0]).toEqual({ pitch: 70, result: 'wrong', measure: 1 })
+    expect(mode.push(on(70))[0]).toEqual({ pitch: 70, result: 'wrong', measure: 1, wantedId: 'c' })
     expect(mode.cursorBeat()).toBe(0)
     expect(mode.consumeReset().sort()).toEqual(['a', 'b'])
     expect(mode.judgements.filter((item) => item.result === 'hit').length).toBe(0)
@@ -138,6 +138,51 @@ describe('WaitMode', () => {
     mode.push(on(70))
     expect(mode.cursorBeat()).toBe(1)
     expect(mode.consumeReset()).toEqual([])
+  })
+})
+
+describe('WaitMode with one wrong key in a chord', () => {
+  const at = (pitch: number, timeMs: number) => ({ ...on(pitch), timeMs })
+  const bar = [
+    note({ id: 'bass', pitch: 45, beat: 0, hand: 'L' }),
+    note({ id: 'c1', pitch: 52, beat: 1, hand: 'L' }),
+    note({ id: 'c2', pitch: 57, beat: 1, hand: 'L' }),
+    note({ id: 'c3', pitch: 60, beat: 1, hand: 'L' }),
+  ]
+
+  it('counts one slip and does not judge the rest of the press against the bar start', () => {
+    const mode = new WaitMode(bar, { resetOnError: true })
+    mode.push(at(45, 0))
+    expect(mode.push(at(59, 1000))[0]).toMatchObject({ result: 'wrong', wantedId: 'c3' })
+    expect(mode.push(at(52, 1010))).toEqual([])
+    expect(mode.push(at(57, 1060))).toEqual([])
+    expect(mode.cursorBeat()).toBe(0)
+    expect(mode.judgements.filter((item) => item.result === 'wrong')).toHaveLength(1)
+    // The next press is judged as usual.
+    expect(mode.push(at(52, 1500))[0]).toMatchObject({ result: 'wrong' })
+  })
+
+  it('keeps the right keys when the slip is on the first attack of the bar', () => {
+    const mode = new WaitMode(bar.slice(1), { resetOnError: true })
+    mode.push(at(52, 0))
+    expect(mode.push(at(59, 10))[0]).toMatchObject({ result: 'wrong' })
+    expect(mode.push(at(57, 20))[0]).toMatchObject({ result: 'hit' })
+    expect(mode.currentNotes().map((item) => item.id)).toEqual(['c3'])
+    expect(mode.push(at(60, 900))[0]).toMatchObject({ result: 'hit' })
+    expect(mode.done()).toBe(true)
+  })
+
+  it('names no wanted note for a key far from everything it waits for', () => {
+    const mode = new WaitMode(bar)
+    expect(mode.push(at(80, 0))[0]).toEqual({ pitch: 80, result: 'wrong', measure: 1 })
+  })
+
+  it('remembers which attack was reached by starting the bar over', () => {
+    const mode = new WaitMode(bar, { resetOnError: true })
+    mode.push(at(45, 0))
+    expect([...mode.restarted]).toEqual([])
+    mode.push(at(59, 1000))
+    expect([...mode.restarted]).toEqual(['bass'])
   })
 })
 
@@ -222,6 +267,27 @@ describe('WaitMode with grace notes', () => {
     expect(engine.currentNotes().map((note) => note.id)).toEqual(['n'])
     engine.push(on(60))
     expect(engine.cursorBeat()).toBe(2)
+  })
+
+  it('takes the other hand together with the grace, but keeps the order inside the hand that plays it', () => {
+    const engine = new WaitMode([...score, { ...base, id: 'bass', pitch: 40, beat: 1, hand: 'L' }], { resetOnError: true })
+    // The bass lands on the beat, with the first grace note still to come.
+    expect(engine.push(on(40))[0]).toMatchObject({ noteId: 'bass', result: 'hit' })
+    expect(engine.currentNotes().map((note) => note.id)).toEqual(['g0'])
+    expect(engine.push({ ...on(60), timeMs: 500 })[0]).toMatchObject({ result: 'wrong' })
+    engine.push({ ...on(58), timeMs: 1000 })
+    engine.push({ ...on(59), timeMs: 1100 })
+    engine.push({ ...on(60), timeMs: 1200 })
+    expect(engine.cursorBeat()).toBe(2)
+  })
+
+  it('drops an early bass again when the bar goes back', () => {
+    const engine = new WaitMode([...score, { ...base, id: 'bass', pitch: 40, beat: 1, hand: 'L' }], { resetOnError: true })
+    engine.push(on(58))
+    engine.push(on(40))
+    engine.push({ ...on(70), timeMs: 500 })
+    expect(engine.consumeReset().sort()).toEqual(['bass', 'g0'])
+    expect(engine.currentNotes().map((note) => note.id)).toEqual(['g0'])
   })
 
   it('does not step to the note before when the grace is skipped with the arrow key', () => {
@@ -350,14 +416,14 @@ describe('WaitMode with printed ornaments', () => {
     expect(engine.cursorBeat()).toBe(4)
     // A wrong note on the first attack of measure 2 must keep the line on beat 4,
     // not fall back onto the mordent's 3.8 lead-in (which maps to beat 3.5 on the sheet).
-    expect(engine.push(on(70))[0]).toEqual({ pitch: 70, result: 'wrong', measure: 2 })
+    expect(engine.push(on(70))[0]).toEqual({ pitch: 70, result: 'wrong', measure: 2, wantedId: 'm2a' })
     expect(engine.cursorBeat()).toBe(4)
     expect(engine.currentNotes().map((item) => item.id)).toEqual(['m2a'])
     // Playing the lead-in and first note, then slipping on beat 5, rewinds cleanly to beat 4.
     expect(engine.push(on(65))[0]).toMatchObject({ result: 'hit' })
     expect(engine.push(on(64))[0]).toMatchObject({ noteId: 'm2a', result: 'hit' })
     expect(engine.cursorBeat()).toBe(5)
-    expect(engine.push(on(70))[0]).toEqual({ pitch: 70, result: 'wrong', measure: 2 })
+    expect(engine.push({ ...on(70), timeMs: 1000 })[0]).toEqual({ pitch: 70, result: 'wrong', measure: 2, wantedId: 'm2b' })
     expect(engine.cursorBeat()).toBe(4)
     expect(engine.currentNotes().map((item) => item.id)).toEqual(['m2a'])
     expect(engine.consumeReset()).toContain('m2a')

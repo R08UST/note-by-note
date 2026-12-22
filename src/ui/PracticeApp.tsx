@@ -5,12 +5,13 @@ import { ALL_INPUTS, attachInput, enableMidi, listInputs, midiGranted, midiSuppo
 import { firstOnset, selectHands, type HandSelection } from '../modes/hands'
 import type { PracticeMode } from '../modes/practiceMode'
 import { stallHintDelayMs } from '../modes/waitMode'
-import { barsText, dailyTotals, measureProgress, type Prescription } from '../report/coach'
+import { dailyTotals, measureProgress, type Prescription } from '../report/coach'
 import { runTones } from '../report/weakSpots'
 import { BarStrip } from './BarStrip'
 import { CoachCard } from './CoachCard'
 import { flushOutbox, keepStorage, playerName, setPlayerName } from '../storage/upload'
-import { firstFullBar, firstOnsetInMeasure, growPassage, lastOnsetInMeasure, neighborOnset, notesInBeats, onsets, phraseAround, type BeatSpan, type Onset } from '../modes/span'
+import { barsPassage, beatsPassage, entryBeat, inPassage, isWhole, passageText, soundingEnd, undoSetup, wholePassage, widenBars, type Passage } from '../modes/passage'
+import { firstFullBar, firstOnsetInMeasure, growPassage, lastOnsetInMeasure, neighborOnset, notesInBeats, onsets, phraseAround, type Onset } from '../modes/span'
 import { filterCatalog, type CatalogFile, type CatalogPiece, type CatalogQuery, nowPlayingLine, quickPicks } from '../score/catalog'
 import { parseMusicXml, quarterBeatsPerMeasureAt, type ParsedScore } from '../score/parseMusicXml'
 import { readScoreFile, unpackMxl } from '../score/mxl'
@@ -20,13 +21,13 @@ import { TABS, hashOpensPicker, tabFromHash, type TabId } from './tabs'
 import { audioPrefs, setAudioPrefs } from '../audio/prefs'
 import type { PianoSetId } from '../audio/layers'
 import { compileReplay, sliceReplay } from '../audio/replay'
-import type { DrillAction } from '../report/diagnose'
 import { autoPedals, type Expression } from '../audio/performance'
 import { EMPTY_ANNOTATIONS, annotationCount, setMeasureNote, setNoteFingering, type SheetAnnotations } from '../score/annotations'
 import { deleteUserScore, getUserScore, listRuns, listTrainRuns, listUserScores, loadAnnotations, loadPracticeRange, loadSettings, saveAnnotations, savePracticeRange, saveSettings, saveUserScore, updateUserScore, type RunRecord, type SavedScore, type TrainRunRecord } from '../storage/db'
 import { ListenBar, type ListenHandle } from './ListenBar'
 import { Controls } from './Controls'
 import { LibraryTab } from './LibraryTab'
+import { MeasureField } from './MeasureField'
 import { DevicePicker, MidiChip } from './DevicePicker'
 import { FeedbackStrip } from './FeedbackStrip'
 import { keyboardBounds, Keyboard } from './Keyboard'
@@ -57,6 +58,14 @@ const LEGACY_PIECE: Record<string, string> = {
   twinkle: 'os-twinkle-twinkle-little-star',
   'light-steps': 'demo-light-steps',
   'sunday-chords': 'demo-sunday-chords',
+}
+
+/** The settings a coach plan or a drill changes, put back when the player returns to the whole piece. */
+interface DrillSetup {
+  hands: HandSelection
+  mode: PracticeMode
+  bpm: number
+  metroMode: MetronomeMode
 }
 
 function narrowScreen(): boolean {
@@ -96,10 +105,10 @@ export function PracticeApp() {
   const [honorMarks, setHonorMarks] = useState(false)
   const [metroMode, setMetroMode] = useState<MetronomeMode>('quarter')
   const [stallHints, setStallHints] = useState(true)
-  const [rangeStart, setRangeStart] = useState(1)
-  const [rangeEnd, setRangeEnd] = useState(1)
-  const [cursorBeat, setCursorBeat] = useState(0)
-  const [endBeat, setEndBeat] = useState(0)
+  /** The bars being practised. Null is the whole piece, which is how every piece opens. */
+  const [passage, setPassage] = useState<Passage | null>(null)
+  /** A start point picked inside the passage. Null starts from its beginning. */
+  const [startPoint, setStartPoint] = useState<number | null>(null)
   const [rangeReady, setRangeReady] = useState('')
   const [latencyOffsetMs, setLatencyOffsetMs] = useState(0)
   const [continuous, setContinuous] = useState(true)
@@ -154,6 +163,10 @@ export function PracticeApp() {
   const listenRef = useRef<ListenHandle>(null)
   /** The coach plan last applied, so a take can say whether it followed it. */
   const planRef = useRef<Prescription | null>(null)
+  /** What the last plan or drill set, and the player's own settings before it. */
+  const drillRef = useRef<{ before: DrillSetup; applied: DrillSetup } | null>(null)
+  /** Where the demo is, so stepping while it plays moves on from there. */
+  const demoBeatRef = useRef(0)
   /** When the demo last played, and of which piece. */
   const demoRef = useRef<{ pieceId: string; at: number } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -211,6 +224,14 @@ export function PracticeApp() {
   )
   const active = selectHands(judgedNotes, hands)
   const bounds = keyboardBounds(notes)
+  /** Every onset of either hand, which is what passages are measured in, and the onsets of the hand being practised. */
+  const allGroups = useMemo(() => onsets(judgedNotes), [judgedNotes])
+  const groups = onsets(active)
+  const range = passage ?? wholePassage(allGroups)
+  // The metronome counts a passage from its first beat, even when the hand comes in later. The other modes wait on the first note.
+  const passageEntry = (of: Passage) => entryBeat(of, null, mode === 'rhythm' ? allGroups : groups)
+  const cursorBeat = startPoint != null && inPassage(range, startPoint) ? startPoint : passageEntry(range)
+  const endBeat = range.endBeat
 
   const practice = usePractice({
     notes: judgedNotes,
@@ -225,12 +246,21 @@ export function PracticeApp() {
     scoreRef,
     loop,
     span: { startBeat: cursorBeat, endBeat },
+    loopSpan: { startBeat: passageEntry(range), endBeat },
+    onLoopPass: () => setStartPoint(null),
     loopLimit,
     ramp,
-    onRamp: () => setBpm((value) => Math.min(160, value + 4)),
+    onRamp: () => {
+      const next = Math.max(bpm, Math.min(160, bpm + 4))
+      setBpm(next)
+      return next
+    },
     onGrow: () => {
-      const next = grow ? growPassage(rangeStart, rangeEnd, firstMeasure, lastMeasure, phraseOrigin) : null
-      return next ? setBars(next.start, next.end) : null
+      const next = grow ? growPassage(range.start, range.end, firstMeasure, lastMeasure, phraseOrigin) : null
+      const grown = next && barsPassage(allGroups, next.start, next.end)
+      if (!grown) return null
+      selectPassage(grown)
+      return { startBeat: passageEntry(grown), endBeat: grown.endBeat }
     },
     keyboardEnabled,
     listenKeyboard: tab === 'practice',
@@ -249,24 +279,39 @@ export function PracticeApp() {
       const plan = planRef.current
       const demo = demoRef.current
       return {
-        fromPlan: plan != null && plan.start === rangeStart && plan.end === rangeEnd && plan.hands === hands && plan.mode === mode,
+        fromPlan: plan != null && plan.start === range.start && plan.end === range.end && plan.hands === hands && plan.mode === mode,
         demoAgoMs: demo && demo.pieceId === piece?.id ? Date.now() - demo.at : null,
         stallHints: mode === 'wait' && stallHints,
       }
     },
   })
 
+  const runningNow = practice.status === 'playing' || practice.status === 'countin'
+  // The report folds to one line while playing, so the sheet is free, and opens when the run is over.
+  // Later loop passes only update that line: a player who closed it is not shown it again mid-run.
   useEffect(() => {
-    if (!practice.summary) return
-    setReportOpen(true)
-    setReportCollapsed(false)
+    if (practice.summary && runningNow && practice.passes.length === 1) setReportOpen(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [practice.summary])
+  useEffect(() => {
+    if (runningNow) setReportCollapsed(true)
+    else if (practice.status === 'finished') {
+      setReportOpen(true)
+      setReportCollapsed(false)
+    }
+  }, [practice.summary, practice.status, runningNow])
 
+  /** Put the line back on the start point after a demo or a replay moved it. */
+  const restLineRef = useRef(() => {})
+  restLineRef.current = () => {
+    if (!runningNow) scoreRef.current?.setBeat(cursorBeat)
+  }
   const stopTakeReplay = useCallback(() => {
     setReplaying(false)
     setReplayingMeasure(null)
     setReplayPitches([])
     void import('../audio/engine').then((mod) => mod.stopReplay())
+    restLineRef.current()
   }, [])
 
   const toggleTakeReplay = useCallback(async () => {
@@ -288,6 +333,7 @@ export function PracticeApp() {
         setReplaying(false)
         setReplayingMeasure(null)
         setReplayPitches([])
+        restLineRef.current()
       },
     })
   }, [replaying, replayingMeasure, practice.lastTake, stopTakeReplay])
@@ -716,42 +762,33 @@ export function PracticeApp() {
     if (hashOpensPicker(window.location.hash)) window.location.hash = 'practice'
   }
 
+  // Every piece opens whole, from the beginning, with nothing looping. Only its loop settings are remembered.
   useEffect(() => {
-    if (!piece || notes.length === 0) return
-    const last = Math.max(1, ...notes.map((note) => note.measure))
+    setPassage(null)
+    setStartPoint(null)
+    setLoop(false)
+    planRef.current = null
+    restoreSetup()
+    if (!piece) return
     let cancel = false
     void loadPracticeRange(piece.id).then((saved) => {
       if (cancel) return
-      const groups = onsets(notes)
-      const wholeStart = groups[0]?.beat ?? 0
-      const wholeEnd = groups[groups.length - 1]?.beat ?? 0
-      if (saved) {
-        const startMeasure = Math.max(1, Math.min(saved.start, last))
-        const endMeasure = Math.max(1, Math.min(saved.end, last))
-        setRangeStart(startMeasure)
-        setRangeEnd(endMeasure)
-        setCursorBeat(saved.startBeat ?? firstOnsetInMeasure(groups, startMeasure)?.beat ?? wholeStart)
-        setEndBeat(saved.endBeat ?? lastOnsetInMeasure(groups, endMeasure)?.beat ?? wholeEnd)
-        setLoopLimit(saved.loops)
-        setRamp(saved.ramp)
-        setGrow(saved.grow ?? true)
-      } else {
-        setRangeStart(1)
-        setRangeEnd(last)
-        setCursorBeat(wholeStart)
-        setEndBeat(wholeEnd)
-      }
+      setLoopLimit(saved?.loops ?? 0)
+      setRamp(saved?.ramp ?? false)
+      setGrow(saved?.grow ?? true)
       setRangeReady(piece.id)
     })
     return () => {
       cancel = true
     }
-  }, [piece?.id, notes.length])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [piece?.id])
 
   useEffect(() => {
     if (!piece || rangeReady !== piece.id) return
-    void savePracticeRange({ pieceId: piece.id, start: rangeStart, end: rangeEnd, loops: loopLimit, ramp, grow, startBeat: cursorBeat, endBeat })
-  }, [piece?.id, rangeStart, rangeEnd, loopLimit, ramp, grow, rangeReady, cursorBeat, endBeat])
+    void savePracticeRange({ pieceId: piece.id, loops: loopLimit, ramp, grow })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [piece?.id, loopLimit, ramp, grow, rangeReady])
 
   // A hand switch mid-run restarts the passage with the new hand, so there is no need to stop first.
   const handsBefore = useRef(hands)
@@ -765,71 +802,98 @@ export function PracticeApp() {
   const lastMeasure = Math.max(1, ...notes.map((note) => note.measure))
   // A pickup bar is numbered 0, so the first bar is read from the score, not assumed to be 1.
   const firstMeasure = notes.length > 0 ? Math.min(...notes.map((note) => note.measure)) : 1
-  const groups = onsets(active)
   const counts = countHands(notes)
-  const runningNow = practice.status === 'playing' || practice.status === 'countin'
   const pieceMeasures = [...new Set(notes.map((note) => note.measure))].sort((a, b) => a - b)
-  /** Set up what the coach prescribes: passage, mode, hand and tempo, looping, without starting. */
+  /** Choose what to practise. The start point goes back to its beginning. */
+  function selectPassage(next: Passage | null) {
+    setPassage(next && !isWhole(next, allGroups) ? next : null)
+    setStartPoint(null)
+  }
+  /** Point a running take, or the resting line, at a passage. */
+  const showPassage = (of: Passage, setup?: Partial<DrillSetup>) => {
+    const from = entryBeat(of, null, setup?.hands || setup?.mode ? onsets(selectHands(judgedNotes, setup.hands ?? hands)) : groups)
+    if (runningNow) void practice.seek({ startBeat: from, endBeat: of.endBeat }, setup)
+    else scoreRef.current?.setBeat(from)
+  }
+  /** Start a take. The demo and a replay share the piano and the clock, so they stop first. */
+  const beginPractice = () => {
+    listenRef.current?.stop()
+    if (replaying) stopTakeReplay()
+    void practice.start()
+  }
+  const applySetup = (next: DrillSetup) => {
+    // The caller restarts a running take itself, so the hand switch must not restart it again.
+    handsBefore.current = next.hands
+    setHands(next.hands)
+    setMode(next.mode)
+    setBpm(next.bpm)
+    setMetroMode(next.metroMode)
+  }
+  /** Put the hand, mode, tempo and click back as they were before a plan or drill, unless changed since. */
+  function restoreSetup() {
+    const drill = drillRef.current
+    drillRef.current = null
+    if (drill) applySetup(undoSetup({ hands, mode, bpm, metroMode }, drill.before, drill.applied))
+  }
+  /** Set up a coach plan or a report drill: passage, hand, mode and tempo, looping, without starting. */
+  const applyDrill = (drill: { start: number; end: number; hands?: HandSelection; mode?: PracticeMode; bpm?: number | null; metroMode?: MetronomeMode }) => {
+    const target = barsPassage(allGroups, drill.start, drill.end)
+    if (!target) return
+    if (replaying) stopTakeReplay()
+    listenRef.current?.stop()
+    const now: DrillSetup = { hands, mode, bpm, metroMode }
+    const earlier = drillRef.current
+    const before = earlier ? undoSetup(now, earlier.before, earlier.applied) : now
+    const applied: DrillSetup = { hands: drill.hands ?? hands, mode: drill.mode ?? mode, bpm: drill.bpm ?? bpm, metroMode: drill.metroMode ?? metroMode }
+    drillRef.current = { before, applied }
+    applySetup(applied)
+    selectPassage(target)
+    setLoop(true)
+    setReportCollapsed(true)
+    showPassage(target, applied)
+  }
   const applyPlan = (plan: Prescription) => {
     planRef.current = plan
-    setMode(plan.mode)
-    setHands(plan.hands)
-    if (plan.bpm != null) setBpm(plan.bpm)
-    // The passage is read from the hand that will play it, so a left-hand plan starts on a left-hand note.
-    const planGroups = onsets(selectHands(judgedNotes, plan.hands))
-    const from = firstOnsetInMeasure(planGroups, plan.start)
-    const to = lastOnsetInMeasure(planGroups, plan.end)
-    setRangeStart(plan.start)
-    setRangeEnd(plan.end)
-    if (from) setCursorBeat(from.beat)
-    if (to) setEndBeat(to.beat)
-    setLoop(true)
-    if (from) jumpTo(from.beat, to?.beat ?? endBeat)
-  }
-  /** Make bars start–end the passage. A bar the hand rests through is skipped to the nearest one it plays. */
-  function setBars(start: number, end: number): BeatSpan | null {
-    const from = groups.find((group) => group.measure >= start)
-    const to = groups.findLast((group) => group.measure <= end)
-    if (!from || !to || to.beat < from.beat) return null
-    setRangeStart(start)
-    setRangeEnd(end)
-    setCursorBeat(from.beat)
-    setEndBeat(to.beat)
-    return { startBeat: from.beat, endBeat: to.beat }
+    applyDrill(plan)
   }
   /** Loop bars start–end and start (or move the running loop there). */
   const loopBars = (start: number, end: number) => {
-    const span = setBars(start, end)
-    if (!span) return
+    const target = barsPassage(allGroups, start, end)
+    if (!target) return
+    selectPassage(target)
     setLoop(true)
-    if (runningNow) void practice.seek(span)
-    else window.setTimeout(() => void practice.start(), 0)
+    setReportCollapsed(true)
+    if (runningNow) showPassage(target)
+    else window.setTimeout(beginPractice, 0)
   }
   /** Loop the phrase around a bar, with the neighbouring phrase when the bar sits on its edge. */
   const practiceAround = (measure: number) => {
-    const passage = phraseAround(measure, measure, firstMeasure, lastMeasure, phraseOrigin)
-    loopBars(passage.start, passage.end)
+    const around = phraseAround(measure, measure, firstMeasure, lastMeasure, phraseOrigin)
+    loopBars(around.start, around.end)
   }
-  /** Apply a root-cause drill from the summary panel: range, mode, hand, BPM, and metronome subdivision. */
-  const applyDrill = (drill: DrillAction) => {
+  /** Go to a bar named in the report, with a bar of run-up and one after it. */
+  const jumpToBar = (measure: number) => {
+    const wide = widenBars(measure, measure, firstMeasure, lastMeasure)
+    const target = barsPassage(allGroups, wide.start, wide.end)
+    if (!target) return
     if (replaying) stopTakeReplay()
     listenRef.current?.stop()
-    const nextHands = drill.hands ?? hands
-    if (drill.mode) setMode(drill.mode)
-    if (drill.hands) setHands(drill.hands)
-    if (drill.bpm != null) setBpm(drill.bpm)
-    if (drill.metroMode) setMetroMode(drill.metroMode)
-    const drillGroups = onsets(selectHands(judgedNotes, nextHands))
-    const fallbackGroups = drillGroups.length > 0 ? drillGroups : onsets(judgedNotes)
-    const from = fallbackGroups.find((group) => group.measure >= drill.start)
-    const to = fallbackGroups.findLast((group) => group.measure <= drill.end)
-    setRangeStart(drill.start)
-    setRangeEnd(drill.end)
-    if (from) setCursorBeat(from.beat)
-    if (to) setEndBeat(to.beat)
-    setLoop(true)
-    setReportOpen(false)
-    if (from) jumpTo(from.beat, to?.beat ?? endBeat)
+    selectPassage(target)
+    setReportCollapsed(true)
+    showPassage(target)
+  }
+  /** Bars typed into the toolbar. The end follows a start placed after it, and the other way round. */
+  const editBars = (start: number, end: number) => {
+    const target = barsPassage(allGroups, start, end)
+    if (!target) return
+    selectPassage(target)
+    showPassage(target)
+  }
+  /** Back to the whole piece from its beginning. A running pass is left to finish and stops there. */
+  const practiseWhole = () => {
+    setLoop(false)
+    selectPassage(null)
+    restoreSetup()
   }
   /** Replay just one weak bar (or seam range) from the finished take. */
   const replayMeasure = async (measure: number, range?: { start: number; end: number }) => {
@@ -857,6 +921,7 @@ export function PracticeApp() {
         setReplaying(false)
         setReplayingMeasure(null)
         setReplayPitches([])
+        restLineRef.current()
       },
     })
   }
@@ -868,27 +933,30 @@ export function PracticeApp() {
     const inRange = notes.filter((note) => note.measure >= low && note.measure <= high)
     if (inRange.length === 0) return
     const startBeat = Math.min(...inRange.map((note) => note.beat))
-    const endSoundBeat = Math.max(...inRange.map((note) => note.beat + note.duration)) - 0.02
-    void listenRef.current?.playRange(startBeat, Math.max(startBeat + 0.25, endSoundBeat))
+    const endOnsetBeat = Math.max(...inRange.map((note) => note.beat))
+    void listenRef.current?.playRange(startBeat, Math.max(startBeat + 0.25, soundingEnd(notes, endOnsetBeat)))
   }
   /** One bar picked means its phrase; several mean exactly those bars. */
   const pickBars = (start: number, end: number) => (start === end ? practiceAround(start) : loopBars(start, end))
   const phraseOrigin = firstFullBar(onsets(notes), quarterBeatsPerMeasureAt(parsed.score?.timeSignatures ?? [], 0, parsed.score?.timeSignature ?? { beats: 4, beatType: 4 }))
-  /** Shows what is looping; a tap stops repeating and puts the whole piece back. */
-  const loopChip = loop ? (
-    <button
-      type="button"
-      className="button ghost loop-chip"
-      title="不再循环，练习范围回到整首"
-      onClick={() => {
-        setLoop(false)
-        setBars(firstMeasure, lastMeasure)
-      }}
-    >
-      循环 {rangeStart <= firstMeasure && rangeEnd >= lastMeasure ? '整首' : barsText(rangeStart, rangeEnd)} ✕
+  const startMeasure = measureAtCursor(groups, cursorBeat)
+  const isDefault = passage == null && startPoint == null && !loop
+  const practising = passageText({
+    whole: passage == null,
+    start: range.start,
+    end: range.end,
+    loop,
+    loopLimit,
+    from: startPoint == null ? null : { measure: startMeasure, midBar: cursorBeat > (firstOnsetInMeasure(groups, startMeasure)?.beat ?? cursorBeat) + 1e-3 },
+  })
+  /** Always says what is being practised; when that is not simply the whole piece, a tap puts the whole piece back. */
+  const passageChip = isDefault ? (
+    <span className="passage-chip" title="从头到尾练整首。点谱上的音从那里开始，拖过几个小节就循环那几小节。">{practising}</span>
+  ) : (
+    <button type="button" className="button passage-chip is-partial" title="回到整首，从头练，不循环" onClick={practiseWhole}>
+      {practising} ✕
     </button>
-  ) : null
-  const reportSummary = practice.summary && (practice.passes.length > 1 ? (practice.passes[practice.passes.length - 1] ?? practice.summary) : practice.summary)
+  )
   const oneHanded = counts.L === 0 || counts.R === 0
   const barProgress = useMemo(
     () =>
@@ -899,37 +967,52 @@ export function PracticeApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [practice.history, notes, oneHanded],
   )
-  const barTones = useMemo(() => (reportSummary ? runTones(reportSummary) : undefined), [reportSummary])
+  const barTones = useMemo(() => (practice.summary ? runTones(practice.summary) : undefined), [practice.summary])
   /**
-   * Move the cursor and anything already sounding to `beat`. Practice follows with a
-   * seamless relaunch; the listening demo restarts from there; idle just moves the line.
+   * Start from `beat`. A running take relaunches there and a playing demo jumps there without
+   * touching what is being practised. A spot outside the passage leaves it for the whole piece.
    */
-  const jumpTo = (beat: number, until: number = endBeat) => {
-    if (runningNow) void practice.seek({ startBeat: beat, endBeat: until })
-    else {
-      scoreRef.current?.setBeat(beat)
-      listenRef.current?.seek(beat)
+  const startFrom = (beat: number) => {
+    if (!runningNow && listenRef.current?.seek(beat)) return
+    const inside = inPassage(range, beat)
+    if (!inside) {
+      setPassage(null)
+      setLoop(false)
     }
+    const span = inside ? range : wholePassage(allGroups)
+    setStartPoint(beat <= passageEntry(span) + 1e-3 ? null : beat)
+    if (runningNow) void practice.seek({ startBeat: beat, endBeat: span.endBeat })
+    else scoreRef.current?.setBeat(beat)
+  }
+  /** Shift-click: practise from the start point to `beat`. */
+  const selectTo = (beat: number) => {
+    const target = beatsPassage(allGroups, cursorBeat, beat)
+    if (!target) return
+    selectPassage(target)
+    showPassage(target)
+  }
+  /** The beat stepping moves on from: the note waited for, the demo's place, or the start point. */
+  const beatNow = () => {
+    if (runningNow) return notes.find((note) => note.id === practice.current[0]?.id)?.beat ?? cursorBeat
+    return listenRef.current?.playing() ? demoBeatRef.current : cursorBeat
   }
   const stepNote = (direction: -1 | 1) => {
     if (practice.stepOnset(direction)) return
-    const next = neighborOnset(groups, cursorBeat, direction)
-    if (!next || next.beat > endBeat + 1e-3) return
-    setCursorBeat(next.beat)
-    setRangeStart(next.measure)
-    jumpTo(next.beat)
+    const next = neighborOnset(groups, beatNow(), direction)
+    if (next && inPassage(range, next.beat)) startFrom(next.beat)
   }
   const stepMeasure = (direction: -1 | 1) => {
-    let measure = rangeStart
-    for (const group of groups) if (group.beat <= cursorBeat + 1e-3) measure = group.measure
-    const target = firstOnsetInMeasure(groups, measure + direction)
-    if (!target || target.beat > endBeat + 1e-3) return
-    setCursorBeat(target.beat)
-    setRangeStart(target.measure)
-    jumpTo(target.beat)
+    const measure = measureAtCursor(groups, beatNow())
+    const next = direction > 0 ? groups.find((group) => group.measure > measure) : groups.findLast((group) => group.measure < measure)
+    const target = next && firstOnsetInMeasure(groups, next.measure)
+    if (target && inPassage(range, target.beat)) startFrom(target.beat)
   }
-  const hintNotes = practice.status === 'idle' ? firstOnset(notesInBeats(active, { startBeat: cursorBeat, endBeat })) : []
-  const targetNotes = practice.status === 'playing' || practice.status === 'countin' ? practice.current : []
+  const hintNotes = !runningNow ? firstOnset(notesInBeats(active, { startBeat: cursorBeat, endBeat })) : []
+  const targetNotes = runningNow ? practice.current : []
+  const openReport = () => {
+    setReportOpen(true)
+    setReportCollapsed(false)
+  }
   const hits = practice.judgements.filter((item) => item.result === 'hit').length
   const wrongs = practice.judgements.filter((item) => item.result === 'wrong').length
   const misses = practice.judgements.filter((item) => item.result === 'miss').length
@@ -961,10 +1044,11 @@ export function PracticeApp() {
   useEffect(() => {
     if (tab !== 'practice') return
     const onKey = (event: KeyboardEvent) => {
-      if (event.target instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) return
-      if (event.key === 'Escape' && reportOpen) {
+      const slider = event.target instanceof HTMLInputElement && event.target.type === 'range' && event.code === 'Space'
+      if (!slider && event.target instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) return
+      if (event.key === 'Escape' && practice.summary && reportOpen && !reportCollapsed) {
         event.preventDefault()
-        setReportOpen(false)
+        setReportCollapsed(true)
         return
       }
       if (event.key === 'Escape' && focused) {
@@ -972,11 +1056,13 @@ export function PracticeApp() {
         setFocusMode(false)
         return
       }
-      // Space starts and stops a run, unless a focused button would take the press itself.
-      if (event.code === 'Space' && !event.repeat && !(event.target instanceof HTMLButtonElement) && piece) {
+      // Space starts and stops a run. A button reached with Tab takes the press itself; one just
+      // clicked with the mouse still has focus, but the player has moved on from it.
+      const onButton = event.target instanceof HTMLButtonElement && event.target.matches(':focus-visible')
+      if (event.code === 'Space' && !event.repeat && !onButton && piece) {
         event.preventDefault()
         if (running) practice.stop()
-        else if (canStart) void practice.start()
+        else if (canStart) beginPractice()
         return
       }
       if (event.altKey && event.key === 'ArrowLeft') {
@@ -993,10 +1079,7 @@ export function PracticeApp() {
         stepNote(1)
       } else if (event.key === 'Home') {
         event.preventDefault()
-        const first = firstOnsetInMeasure(groups, rangeStart) ?? groups[0]
-        if (!first) return
-        setCursorBeat(first.beat)
-        jumpTo(first.beat)
+        startFrom(passageEntry(range))
       }
     }
     window.addEventListener('keydown', onKey)
@@ -1112,36 +1195,28 @@ export function PracticeApp() {
                     <IconButton label="下一个音" onClick={() => stepNote(1)}><Glyph d="M6 3 L11 8 L6 13" /></IconButton>
                     <IconButton label="上一小节" onClick={() => stepMeasure(-1)}><Glyph d="M3 3 V13 M6 4 L11 8 L6 12" /></IconButton>
                     <IconButton label="下一小节" onClick={() => stepMeasure(1)}><Glyph d="M13 3 V13 M10 4 L5 8 L10 12" /></IconButton>
-                    <IconButton label="回到开头" onClick={() => {
-                      const first = firstOnsetInMeasure(groups, rangeStart) ?? groups[0]
-                      if (!first) return
-                      setCursorBeat(first.beat)
-                      jumpTo(first.beat)
-                    }}><Glyph d="M4 3 V13 M6 4 L12 8 L6 12 Z" /></IconButton>
+                    <IconButton label="回到开头" onClick={() => startFrom(passageEntry(range))}><Glyph d="M4 3 V13 M6 4 L12 8 L6 12 Z" /></IconButton>
                     {(mode === 'wait' || mode === 'free') && (
                       <IconButton label="退一音" disabled={practice.status !== 'playing'} onClick={practice.stepBack}><Glyph d="M11 3 L5 8 L11 13 M5 3 V13" /></IconButton>
                     )}
                   </div>
                   <span className="toolbar-sep" aria-hidden="true" />
-                  <label className="field start-measure" title="播放和练习都从这一小节开始">
-                    <span>起点</span>
-                    <input
-                      type="number"
-                      min={firstMeasure}
-                      max={lastMeasure}
-                      value={measureAtCursor(groups, cursorBeat)}
-                      onChange={(event) => {
-                        const typed = Number(event.target.value)
-                        if (event.target.value === '' || Number.isNaN(typed)) return
-                        const measure = Math.max(firstMeasure, Math.min(lastMeasure, Math.round(typed)))
-                        const target = firstOnsetInMeasure(groups, measure)
-                        if (!target) return
-                        setCursorBeat(target.beat)
-                        setRangeStart(target.measure)
-                        jumpTo(target.beat)
-                      }}
-                    />
-                  </label>
+                  <MeasureField
+                    label="起点"
+                    title="练习范围从这一小节开始，回车确定"
+                    value={range.start}
+                    min={firstMeasure}
+                    max={lastMeasure}
+                    onCommit={(start) => editBars(start, Math.max(start, range.end))}
+                  />
+                  <MeasureField
+                    label="终点"
+                    title="练习范围到这一小节为止，回车确定"
+                    value={range.end}
+                    min={firstMeasure}
+                    max={lastMeasure}
+                    onCommit={(end) => editBars(Math.min(range.start, end), end)}
+                  />
                   <Controls
                     embedded
                     bpm={bpm}
@@ -1155,20 +1230,17 @@ export function PracticeApp() {
                     onHands={setHands}
                     onMode={setMode}
                     onLoop={setLoop}
-                    onStart={() => {
-                      void import('../audio/engine').then((engine) => engine.stopDemo())
-                      void practice.start()
-                    }}
+                    onStart={beginPractice}
                     onStop={practice.stop}
                   />
-                  {loopChip}
+                  {passageChip}
                   {loop && (
                     <>
                       <button
                         type="button"
                         className={grow ? 'button loop is-on' : 'button ghost'}
                         aria-pressed={grow}
-                        title="干净一遍后自动往后接一句"
+                        title="干净一遍后自动往后接一句。等我和自由拍里，每四小节最多错或停顿一次才算干净"
                         onClick={() => setGrow((value) => !value)}
                       >
                         接句
@@ -1177,7 +1249,7 @@ export function PracticeApp() {
                         type="button"
                         className={ramp ? 'button loop is-on' : 'button ghost'}
                         aria-pressed={ramp}
-                        title="干净一遍后速度 +4 BPM"
+                        title="干净一遍后速度 +4 BPM。等我和自由拍里，每四小节最多错或停顿一次才算干净"
                         onClick={() => setRamp((value) => !value)}
                       >
                         提速
@@ -1193,20 +1265,28 @@ export function PracticeApp() {
                     notes={listenNotes}
                     loop={loop}
                     startBeat={cursorBeat}
-                    rangeStart={cursorBeat}
-                    rangeEnd={endBeat}
+                    rangeStart={passageEntry(range)}
+                    rangeEnd={soundingEnd(notes, endBeat)}
+                    stopBeat={passage ? soundingEnd(notes, endBeat) : undefined}
                     bpm={bpm}
                     onBpm={setBpm}
                     expression={expression}
-                    disabled={practice.status === 'playing' || practice.status === 'countin'}
+                    disabled={runningNow}
                     showKeyboard={false}
                     onSounding={setListenHands}
                     onBeat={(beat) => {
                       demoRef.current = { pieceId: piece.id, at: Date.now() }
-                      setCursorBeat(beat)
+                      demoBeatRef.current = beat
+                      // The demo takes the piano over from a replay, which then never reports its own end.
+                      if (replaying) {
+                        setReplaying(false)
+                        setReplayingMeasure(null)
+                        setReplayPitches([])
+                      }
                       scoreRef.current?.setBeat(beat)
                     }}
-                    onPractice={() => void practice.start()}
+                    onIdle={() => restLineRef.current()}
+                    onPractice={beginPractice}
                     onNext={() => {
                       if (!piece) return
                       // Continuous play drives this, not the player: the piece that
@@ -1228,20 +1308,12 @@ export function PracticeApp() {
                   />
                   <button type="button" className="button ghost" title="只留乐谱和下一个音（Esc 回来）" onClick={() => setFocusMode(true)}>专注</button>
                   {practice.summary && !reportOpen && (
-                    <button type="button" className="button ghost" onClick={() => setReportOpen(true)}>成绩</button>
+                    <button type="button" className="button ghost" onClick={openReport}>成绩</button>
                   )}
                   <details className="more-menu">
                     <summary className="button ghost">更多</summary>
                     <div className="more-panel">
                       <div className="toolbar-group">
-                        <label className="field" title="练习和循环到这一小节为止，起点在工具栏">终点
-                          <input type="number" min={rangeStart} max={lastMeasure} value={rangeEnd} onChange={(event) => {
-                            const measure = Math.max(rangeStart, Math.min(lastMeasure, Number(event.target.value) || rangeStart))
-                            setRangeEnd(measure)
-                            const onset = lastOnsetInMeasure(groups, measure)
-                            if (onset) setEndBeat(onset.beat)
-                          }} />
-                        </label>
                         <label className="field">循环遍数
                           <input type="number" min={0} max={20} value={loopLimit} onChange={(event) => setLoopLimit(Math.max(0, Number(event.target.value) || 0))} />
                         </label>
@@ -1276,7 +1348,7 @@ export function PracticeApp() {
                           卡住时在谱上标出音名
                         </label>
                       )}
-                      <p className="device-note">空格开始或停止，专注时按 Esc 显示工具。点音符就从那个音重来。方向键换音，Alt+方向键换小节。按住 Shift 再点，选到那个音。循环遍数 0 表示一直循环。播放中也可以点谱上的音或小节，音乐会从那里接着放。</p>
+                      <p className="device-note">空格开始或停止，专注时按 Esc 显示工具。点音符就从那个音开始，练习范围不变。在谱上拖过几个小节就循环那几小节，拖到上下边缘会自动翻过去，按住 Shift 再点就选到那个音。方向键换音，Alt+方向键换小节，Home 回到开头。循环遍数 0 表示一直循环。播放中也可以点谱上的音或小节，音乐会从那里接着放。</p>
                       <div className="listen-menu-host">
                         <span className="segmented-label">播放</span>
                         <div className="segmented" role="group" aria-label="播放哪只手">
@@ -1302,7 +1374,7 @@ export function PracticeApp() {
                   liveBpm={practice.liveBpm}
                   last={practice.last}
                   recent={practice.judgements.slice(-8)}
-                  current={practice.status === 'idle' ? hintNotes : practice.current}
+                  current={runningNow ? practice.current : hintNotes}
                   hits={hits}
                   wrongs={wrongs}
                   misses={misses}
@@ -1312,10 +1384,12 @@ export function PracticeApp() {
                 />
                 {practice.summary && reportOpen && (
                   <SummaryPanel
-                    summary={reportSummary ?? practice.summary}
+                    summary={practice.summary}
+                    stale={runningNow}
                     passes={practice.passes}
                     history={practice.history}
-                    saved={practice.judgements.length > 0}
+                    // Every run that gets a report is also saved.
+                    saved
                     rewindsOnError={mode === 'wait' && resetOnError}
                     collapsed={reportCollapsed}
                     onToggleCollapsed={() => setReportCollapsed((value) => !value)}
@@ -1323,26 +1397,23 @@ export function PracticeApp() {
                       if (replaying) stopTakeReplay()
                       setReportOpen(false)
                     }}
-                    canReplay={Boolean(practice.lastTake)}
+                    canReplay={Boolean(practice.lastTake) && !runningNow}
                     replaying={replaying}
                     replayingMeasure={replayingMeasure}
                     onReplay={() => void toggleTakeReplay()}
                     onReplayMeasure={(measure, range) => void replayMeasure(measure, range)}
-                    onDemoMeasure={demoMeasure}
+                    onDemoMeasure={runningNow ? undefined : demoMeasure}
                     onApplyDrill={applyDrill}
-                    onUseTempo={(nextBpm) => {
-                      setBpm(nextBpm)
-                      setMode('rhythm')
-                      setReportOpen(false)
-                    }}
-                    onJump={(measure) => {
-                      const target = firstOnsetInMeasure(groups, measure)
-                      if (!target) return
-                      setCursorBeat(target.beat)
-                      setRangeStart(target.measure)
-                      if (target.beat > endBeat) setEndBeat(Math.max(endBeat, target.beat))
-                      if (runningNow) void practice.seek({ startBeat: target.beat, endBeat: Math.max(endBeat, target.beat) })
-                    }}
+                    onUseTempo={
+                      runningNow
+                        ? undefined
+                        : (nextBpm) => {
+                            setBpm(nextBpm)
+                            setMode('rhythm')
+                            setReportCollapsed(true)
+                          }
+                    }
+                    onJump={jumpToBar}
                     onPracticeAround={practiceAround}
                   >
                     <BarStrip
@@ -1350,7 +1421,7 @@ export function PracticeApp() {
                       progress={barProgress}
                       tones={barTones}
                       origin={phraseOrigin}
-                      range={{ start: rangeStart, end: rangeEnd }}
+                      range={range}
                       onPick={pickBars}
                     />
                   </SummaryPanel>
@@ -1360,8 +1431,8 @@ export function PracticeApp() {
                   {(scoreMessage || parsed.error || fileError) && (
                     <p className="score-status error">{scoreMessage || parsed.error || fileError}</p>
                   )}
-                  {active.length === 0 && notes.length > 0 && (
-                    <p className="score-status">这只手在谱上没有音。换一只手再练。</p>
+                  {notes.length > 0 && !runningNow && hintNotes.length === 0 && (
+                    <p className="score-status">{active.length === 0 ? '这只手在谱上没有音。换一只手再练。' : '这几小节里这只手没有音。换一只手，或者换个范围。'}</p>
                   )}
                   <div className="score-meta">
                     <span>{piece.titleZh?.trim() || piece.title}</span>
@@ -1481,7 +1552,7 @@ export function PracticeApp() {
                       measures={pieceMeasures}
                       oneHanded={oneHanded}
                       origin={phraseOrigin}
-                      brief={Boolean(practice.summary && reportOpen)}
+                      brief={Boolean(practice.summary && reportOpen && !reportCollapsed)}
                       onApply={applyPlan}
                       onPracticeAround={practiceAround}
                     />
@@ -1491,7 +1562,8 @@ export function PracticeApp() {
                       <ScoreView
                         xml={piece.xml}
                         notes={notes}
-                        span={{ startBeat: cursorBeat, endBeat }}
+                        // The whole piece is left plain, so a marked passage stands out.
+                        span={passage}
                         annotations={annotations}
                         selectedNoteId={annotateMode ? annotateNote?.id ?? null : null}
                         ref={scoreRef}
@@ -1500,7 +1572,10 @@ export function PracticeApp() {
                         onMeasureRange={(start, end, done) => {
                           if (annotateMode) return
                           if (done) pickBars(start, end)
-                          else setBars(start, end)
+                          else {
+                            const dragged = barsPassage(allGroups, start, end)
+                            if (dragged) selectPassage(dragged)
+                          }
                         }}
                         onNote={(id, shift) => {
                           // A grace strike is clicked through its own small notehead, so fall back
@@ -1515,22 +1590,8 @@ export function PracticeApp() {
                             setNoteDraft(annotations.measureNotes[note.measure] ?? '')
                             return
                           }
-                          if (shift) {
-                            const low = Math.min(cursorBeat, note.beat)
-                            const high = Math.max(cursorBeat, note.beat)
-                            setCursorBeat(low)
-                            setEndBeat(high)
-                            const from = active.find((item) => Math.abs(item.beat - low) < 1e-3)
-                            const to = [...active].reverse().find((item) => Math.abs(item.beat - high) < 1e-3)
-                            if (from) setRangeStart(from.measure)
-                            if (to) setRangeEnd(to.measure)
-                            return
-                          }
-                          setCursorBeat(note.beat)
-                          setRangeStart(note.measure)
-                          const nextEnd = Math.max(endBeat, note.beat)
-                          if (note.beat > endBeat) setEndBeat(nextEnd)
-                          jumpTo(note.beat, nextEnd)
+                          if (shift) selectTo(note.beat)
+                          else startFrom(note.beat)
                         }}
                         onMeasure={(measure, shift) => {
                           if (annotateMode) {
@@ -1540,20 +1601,8 @@ export function PracticeApp() {
                           }
                           const target = shift ? lastOnsetInMeasure(groups, measure) : firstOnsetInMeasure(groups, measure)
                           if (!target) return
-                          if (shift) {
-                            const low = Math.min(cursorBeat, target.beat)
-                            const high = Math.max(cursorBeat, target.beat)
-                            setCursorBeat(low)
-                            setEndBeat(high)
-                            setRangeStart((start) => Math.min(start, measure))
-                            setRangeEnd((end) => Math.max(end, measure))
-                            return
-                          }
-                          setCursorBeat(target.beat)
-                          setRangeStart(target.measure)
-                          const nextEnd = Math.max(endBeat, target.beat)
-                          if (target.beat > endBeat) setEndBeat(nextEnd)
-                          jumpTo(target.beat, nextEnd)
+                          if (shift) selectTo(target.beat)
+                          else startFrom(target.beat)
                         }}
                         onReady={(info) => {
                           setMapInfo({ matched: info.matched, total: info.total })
@@ -1605,14 +1654,15 @@ export function PracticeApp() {
                   <button
                     type="button"
                     className="button primary"
+                    disabled={!runningNow && !canStart}
                     onClick={() => {
-                      if (practice.status === 'playing' || practice.status === 'countin') practice.stop()
-                      else void practice.start()
+                      if (runningNow) practice.stop()
+                      else beginPractice()
                     }}
                   >
-                    {practice.status === 'playing' || practice.status === 'countin' ? '停止' : '开始'}
+                    {runningNow ? '停止' : '开始'}
                   </button>
-                  {loopChip}
+                  {passageChip}
                   {/* Switching hands takes effect mid-run, so focus keeps it at hand. */}
                   <div className="segmented" role="group" aria-label="哪只手">
                     {([['L', '左手'], ['R', '右手'], ['both', '双手']] as const).map(([id, label]) => (
@@ -1620,6 +1670,9 @@ export function PracticeApp() {
                     ))}
                   </div>
                   <button type="button" className="button ghost" onClick={() => setKeyboardOpen((open) => !open)}>{keyboardOpen ? '收起键盘' : '键盘'}</button>
+                  {practice.summary && !reportOpen && (
+                    <button type="button" className="button ghost" onClick={openReport}>成绩</button>
+                  )}
                   <button type="button" className="button ghost" title="显示速度、手、模式和曲库（Esc）" onClick={() => setFocusMode(false)}>显示工具</button>
                 </div>
               </div>

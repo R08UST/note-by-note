@@ -33,5 +33,6 @@ describe('practice run transitions', () => {
     expect(practiceTransition('playing', { type: 'loop', mode: 'rhythm' })).toBe('countin')
     expect(practiceTransition('countin', { type: 'countin-done' })).toBe('playing')
     expect(practiceTransition('playing', { type: 'finish' })).toBe('finished')
+    expect(practiceTransition('countin', { type: 'cancel' })).toBe('idle')
   })
 })

@@ -1,12 +1,13 @@
 import type { Hand, Judgement, ScoreNote } from '../judge/types'
 import type { HandSelection } from '../modes/hands'
 import type { PracticeMode } from '../modes/practiceMode'
+import { widenBars } from '../modes/passage'
 import { phraseAround } from '../modes/span'
 import { noteName } from '../score/pitch'
 import type { MetronomeMode } from '../transport/metronome'
 import type { FreeTempoMeasure } from './freeTempo'
 import type { RunSummary } from './summary'
-import { flaggedMeasures, reachedMeasure, type WeakHistoryRun, type WeakSpot } from './weakSpots'
+import { findWeakSpots, flaggedMeasures, reachedMeasure, wentWrong, type WeakHistoryRun, type WeakSpot } from './weakSpots'
 
 export type CauseKind =
   | 'accidental'
@@ -27,6 +28,8 @@ export interface DrillAction {
   /** Inclusive measure range to loop. */
   start: number
   end: number
+  /** The bars the trouble itself sits in, when it crosses a barline. The loop adds a bar on each side. */
+  focus?: { start: number; end: number }
   mode?: PracticeMode
   hands?: HandSelection
   bpm?: number
@@ -175,7 +178,8 @@ function diagnoseMeasurePitch(
 
   for (const item of measureJudgements) {
     if (item.result === 'wrong') {
-      const expected = (item.noteId ? byId.get(item.noteId) : undefined) ?? nearestDifferentNote(measureNotes, item.pitch)
+      const meantId = item.noteId ?? item.wantedId
+      const expected = (meantId ? byId.get(meantId) : undefined) ?? nearestDifferentNote(measureNotes, item.pitch)
       if (!expected || expected.pitch === item.pitch) continue
       const diff = Math.abs(item.pitch - expected.pitch)
       addExample(`${noteName(expected.pitch)}→${noteName(item.pitch)}`)
@@ -418,20 +422,19 @@ function buildMeasureDrill(args: {
   if (cause === 'bar-join' && joinFrom != null) {
     return {
       label: `练衔接 ${joinFrom}–${measure}`,
-      start: joinFrom,
-      end: measure,
+      ...widenBars(joinFrom, measure, firstBar, lastBar),
+      focus: { start: joinFrom, end: measure },
       mode: mode === 'rhythm' ? 'rhythm' : 'wait',
       ...(mode === 'rhythm' && { bpm: slowerBpm }),
-      tip: `只循环第 ${joinFrom}–${measure} 小节的衔接，把换小节的提前看谱和换手练顺。`,
+      tip: `带上前后各一小节循环，重点把第 ${joinFrom}→${measure} 小节的提前看谱和换手练顺。`,
     }
   }
 
   if (cause === 'leap') {
-    const start = joinFrom ?? measure
     return {
       label: hand ? `单练${HAND_ZH[hand]}移位` : joinFrom != null ? `练大跳 ${joinFrom}–${measure}` : '慢练大跳',
-      start,
-      end: measure,
+      ...widenBars(joinFrom ?? measure, measure, firstBar, lastBar),
+      ...(joinFrom != null && { focus: { start: joinFrom, end: measure } }),
       mode: 'wait',
       ...(hand && { hands: hand }),
       tip: '卡在跨位大跳：先放慢只练跳前和跳后的移位，眼睛先落到目标键再动手。',
@@ -476,8 +479,8 @@ function buildMeasureDrill(args: {
     const start = Math.max(firstBar, measure - 1)
     return {
       label: `练踏板 ${start}–${measure}`,
-      start,
-      end: measure,
+      ...widenBars(start, measure, firstBar, lastBar),
+      focus: { start, end: measure },
       mode: 'free',
       tip: `进入第 ${measure} 小节第一拍时先抬起踏板再踩下（音后踏板），避免前后和声糊在一起。`,
     }
@@ -738,6 +741,8 @@ export interface RunComparison {
   stubbornMeasures: number[]
   /** Current stall count minus previous stall count, when both runs tracked stalls. */
   stallDelta: number | null
+  /** Bars without an error now minus before, over the bars both runs reached. Null when they share none. */
+  cleanBarsDelta: number | null
 }
 
 /**
@@ -754,6 +759,8 @@ export function compareRuns(args: {
   if (!previousSummary && !previousHistory) return null
 
   const currentWeakSet = new Set(currentWeak)
+  // `currentWeak` is only the short list on screen. A bar below its cut still went wrong, so it is not fixed.
+  const stillWeak = new Set(findWeakSpots(currentSummary, Number.POSITIVE_INFINITY).map((spot) => spot.measure))
   const reachedCurrent = new Set(
     currentSummary.errorsPerMeasure
       .filter((row) => row.played === undefined || row.played > 0 || row.errors > 0)
@@ -773,7 +780,7 @@ export function compareRuns(args: {
 
   const prevFlaggedUnique = [...new Set(prevFlagged)]
   const fixedMeasures = prevFlaggedUnique
-    .filter((measure) => reachedCurrent.has(measure) && !currentWeakSet.has(measure))
+    .filter((measure) => reachedCurrent.has(measure) && !currentWeakSet.has(measure) && !stillWeak.has(measure))
     .sort((a, b) => a - b)
 
   const stubbornMeasures = prevFlaggedUnique
@@ -787,8 +794,19 @@ export function compareRuns(args: {
   const prevStalls = previousSummary ? (previousSummary.freeTempo ?? previousSummary.flow)?.stalls : undefined
   const stallDelta = currStalls != null && prevStalls != null ? currStalls - prevStalls : null
 
-  if (fixedMeasures.length === 0 && stubbornMeasures.length === 0 && Math.abs(hitRateDelta) < 0.03 && (stallDelta == null || stallDelta === 0)) {
+  const before: WeakHistoryRun = previousSummary ? { errorsPerMeasure: previousSummary.errorsPerMeasure } : previousHistory!
+  const shared = before.errorsPerMeasure ? [...reachedCurrent].filter((measure) => reachedMeasure(before, measure)) : []
+  const errorsOf = (run: WeakHistoryRun) => shared.filter((measure) => wentWrong({ errorsPerMeasure: run.errorsPerMeasure }, measure)).length
+  const cleanBarsDelta = shared.length > 0 ? errorsOf(before) - errorsOf({ errorsPerMeasure: currentSummary.errorsPerMeasure }) : null
+
+  if (
+    fixedMeasures.length === 0 &&
+    stubbornMeasures.length === 0 &&
+    Math.abs(hitRateDelta) < 0.03 &&
+    (stallDelta == null || stallDelta === 0) &&
+    !cleanBarsDelta
+  ) {
     return null
   }
-  return { hitRateDelta, fixedMeasures, stubbornMeasures, stallDelta }
+  return { hitRateDelta, fixedMeasures, stubbornMeasures, stallDelta, cleanBarsDelta }
 }

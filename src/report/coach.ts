@@ -2,7 +2,7 @@ import type { Hand } from '../judge/types'
 import type { HandSelection } from '../modes/hands'
 import type { PracticeMode } from '../modes/practiceMode'
 import { phraseAround, phraseSpan } from '../modes/span'
-import { flaggedMeasures, reachedMeasure, troubleSpots, type WeakHistoryRun, type WeakKind } from './weakSpots'
+import { flaggedMeasures, reachedMeasure, troubleSpots, wentWrong, type WeakHistoryRun, type WeakKind } from './weakSpots'
 
 /**
  * The practice coach: reads the saved runs of one piece across days and says what happened
@@ -109,13 +109,13 @@ export function measureProgress(runs: readonly CoachRun[], measures: readonly nu
     if (played.length === 0) return { measure, stage: 0, slipped: false, due: false, idleDays: null }
     let stage: Stage = 1
     for (const run of played) {
-      if (!fullHands(run, oneHanded) || flaggedMeasures(run).includes(measure)) continue
+      if (!fullHands(run, oneHanded) || wentWrong(run, measure)) continue
       if (MODE_STAGE[run.mode] > stage) stage = MODE_STAGE[run.mode]
     }
     const latest = played[0]
     // Going wrong at a harder stage is expected; going wrong at one already passed is a slip.
     const slipped =
-      stage >= 2 && fullHands(latest, oneHanded) && MODE_STAGE[latest.mode] <= stage && flaggedMeasures(latest).includes(measure)
+      stage >= 2 && fullHands(latest, oneHanded) && MODE_STAGE[latest.mode] <= stage && wentWrong(latest, measure)
     const idleDays = today - practiceDay(latest.createdAt)
     return { measure, stage, slipped, due: stage >= 2 && idleDays >= REVIEW_DAYS, idleDays }
   })
@@ -172,7 +172,7 @@ export function lastSession(runs: readonly CoachRun[], now: number): SessionReca
   const fixed = [...flagged.keys()]
     .filter((measure) => {
       const latest = todays.find((run) => reachedMeasure(run, measure))
-      return latest !== undefined && !flaggedMeasures(latest).includes(measure)
+      return latest !== undefined && !wentWrong(latest, measure)
     })
     .sort((a, b) => a - b)
   return {

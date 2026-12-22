@@ -32,8 +32,39 @@ export function stickyTopInset(frame: HTMLElement, view: Box): number {
   return inset
 }
 
+/** How close to the frame's top or bottom a selecting finger has to be for the sheet to scroll. */
+const DRAG_ZONE = 56
+/** Scroll speed with the finger right at the edge or past it, in pixels per second. */
+const DRAG_SPEED = 720
+
+/**
+ * How fast the sheet scrolls while bars are being selected with the pointer at `y`: down near
+ * the bottom of the visible area, up (negative) near its top, faster the closer to the edge.
+ * `startY` is where the drag began, so holding a bar that already sits at the edge stays still.
+ */
+export function dragScrollSpeed(y: number, startY: number, top: number, bottom: number): number {
+  // A short frame, such as a phone on its side, keeps a still area in the middle.
+  const zone = Math.min(DRAG_ZONE, (bottom - top) / 4)
+  if (zone <= 0) return 0
+  if (y > bottom - zone && y > startY + 8) return DRAG_SPEED * Math.min(1, (y - (bottom - zone)) / zone)
+  if (y < top + zone && y < startY - 8) return -DRAG_SPEED * Math.min(1, (top + zone - y) / zone)
+  return 0
+}
+
+/** The bar nearest a point: the closest line first, then the closest bar on it. */
+export function nearestBar(bars: readonly { measure: number; left: number; right: number; top: number; bottom: number }[], x: number, y: number): number | null {
+  const away = (low: number, high: number, at: number) => Math.max(low - at, at - high, 0)
+  let best: { measure: number; dy: number; dx: number } | null = null
+  for (const bar of bars) {
+    const dy = away(bar.top, bar.bottom, y)
+    const dx = away(bar.left, bar.right, x)
+    if (!best || dy < best.dy || (dy === best.dy && dx < best.dx)) best = { measure: bar.measure, dy, dx }
+  }
+  return best?.measure ?? null
+}
+
 /** The nearest ancestor that actually scrolls the sheet vertically. */
-function scrollParent(element: HTMLElement | null): HTMLElement | null {
+export function scrollParent(element: HTMLElement | null): HTMLElement | null {
   for (let frame = element?.parentElement ?? null; frame; frame = frame.parentElement) {
     const style = getComputedStyle(frame)
     if (/(auto|scroll)/.test(style.overflowY) && frame.scrollHeight > frame.clientHeight + 8) return frame

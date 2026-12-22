@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { scrollCursorIntoView, stickyTopInset, systemBox, twoLineHeight } from './scoreScroll'
+import { scrollCursorIntoView, stickyTopInset, systemBox, twoLineHeight, dragScrollSpeed, nearestBar } from './scoreScroll'
 
 function rect(top: number, height: number, left = 0) {
   return {
@@ -216,5 +216,27 @@ describe('twoLineHeight', () => {
 
   it('is zero before anything is drawn', () => {
     expect(twoLineHeight([])).toBe(0)
+  })
+})
+
+describe('selecting bars past the edge of the frame', () => {
+  it('scrolls near the edges, faster further out, and stays still elsewhere', () => {
+    expect(dragScrollSpeed(300, 200, 0, 600)).toBe(0)
+    expect(dragScrollSpeed(580, 200, 0, 600)).toBeGreaterThan(0)
+    expect(dragScrollSpeed(700, 200, 0, 600)).toBeGreaterThan(dragScrollSpeed(580, 200, 0, 600))
+    expect(dragScrollSpeed(10, 200, 0, 600)).toBeLessThan(0)
+    // Holding a bar that already sits at the edge is not a request to scroll.
+    expect(dragScrollSpeed(580, 580, 0, 600)).toBe(0)
+  })
+
+  it('takes the closest line and then the closest bar on it', () => {
+    const bars = [
+      { measure: 1, left: 0, right: 100, top: 0, bottom: 50 },
+      { measure: 2, left: 100, right: 200, top: 0, bottom: 50 },
+      { measure: 3, left: 0, right: 100, top: 150, bottom: 200 },
+    ]
+    expect(nearestBar(bars, 150, 60)).toBe(2)
+    expect(nearestBar(bars, 150, 140)).toBe(3)
+    expect(nearestBar([], 0, 0)).toBeNull()
   })
 })

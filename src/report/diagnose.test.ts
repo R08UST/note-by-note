@@ -104,11 +104,11 @@ describe('diagnoseRun', () => {
 
     expect(diagnosis.byMeasure[2]?.cause).toBe('bar-join')
     expect(diagnosis.byMeasure[2]?.detail).toContain('第 1→2 小节衔接卡顿')
-    expect(diagnosis.byMeasure[2]?.drill).toMatchObject({ label: '练衔接 1–2', start: 1, end: 2 })
+    expect(diagnosis.byMeasure[2]?.drill).toMatchObject({ label: '练衔接 1–2', start: 1, end: 3, focus: { start: 1, end: 2 } })
 
     expect(diagnosis.byMeasure[3]?.cause).toBe('leap')
     expect(diagnosis.byMeasure[3]?.detail).toContain('左手跨位大跳 C3→C4')
-    expect(diagnosis.byMeasure[3]?.drill).toMatchObject({ hands: 'L', start: 3, end: 3 })
+    expect(diagnosis.byMeasure[3]?.drill).toMatchObject({ hands: 'L', start: 2, end: 3 })
   })
 
   it('detects hands out of sync both per measure and across the run', () => {
