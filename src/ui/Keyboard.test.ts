@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { keyLane } from './Keyboard'
+import { keyLane, whiteEdges } from './Keyboard'
+
+describe('whiteEdges', () => {
+  it('widens a range that ends on a black key, and leaves white ends alone', () => {
+    expect(whiteEdges(58, 70)).toEqual({ low: 57, high: 71 })
+    expect(whiteEdges(60, 72)).toEqual({ low: 60, high: 72 })
+  })
+})
 
 describe('keyLane', () => {
   // C3 to C4 is eight white keys.

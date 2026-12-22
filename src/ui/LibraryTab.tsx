@@ -38,6 +38,9 @@ const GROUPS: { value: CatalogGroup; label: string }[] = [
   { value: 'level', label: '程度' },
 ]
 
+/** L1 到 L5 是从易到难，光看编号看不出来。 */
+const LEVEL_NAMES: Record<string, string> = { L1: '入门', L2: '初级', L3: '中级', L4: '进阶', L5: '高级' }
+
 /** 搜索结果一次画这么多张卡片，打一个字母不至于一下子渲染上千张。 */
 const RESULT_PAGE = 60
 
@@ -94,11 +97,13 @@ export function LibraryTab({
 }: LibraryTabProps) {
   const [importing, setImporting] = useState(false)
   const [dropped, setDropped] = useState<File[]>([])
-  /** 用户手动折叠/展开过的作曲家。没记录的跟随默认（搜索时全展开）。 */
-  const [folded, setFolded] = useState<Record<string, boolean>>({})
+  /** 展开着的作曲家。没记录的收起。 */
+  const [opened, setOpened] = useState<Record<string, boolean>>({})
   const category = query.category ?? 'all'
   const sort = query.sort ?? 'level'
   const group = query.group ?? 'composer'
+  const [moreFilters, setMoreFilters] = useState(false)
+  const narrowed = query.hands !== 'all'
   const shown = useMemo(() => filterCatalog(pieces, query), [pieces, query])
   const shelves = useMemo(() => (group === 'level' ? groupByLevel : groupByComposer)(shown, sort), [group, shown, sort])
   const searching = query.text.trim().length > 0
@@ -130,6 +135,19 @@ export function LibraryTab({
           </button>
         )}
       </div>
+
+      {!searching && recent.length > 0 && (
+        <section className="library-section">
+          <h3>最近练习</h3>
+          <div className="recent">
+            {recent.map((piece) => (
+              <button key={piece.id} type="button" onClick={() => onOpen(piece)}>
+                {pieceTitle(piece)}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       <div className="library-filters">
         <label className="field search">
@@ -163,7 +181,7 @@ export function LibraryTab({
               aria-pressed={query.level === level}
               onClick={() => onQuery({ ...query, level })}
             >
-              {level} {facets.level.get(level)}
+              {level} {LEVEL_NAMES[level]} {facets.level.get(level)}
             </button>
           ))}
         </div>
@@ -181,65 +199,54 @@ export function LibraryTab({
           ))}
         </div>
 
-        <div className="segmented" role="group" aria-label="声部">
-          <button type="button" aria-pressed={query.hands === 'all'} onClick={() => onQuery({ ...query, hands: 'all' })}>
-            全部
-          </button>
-          <button type="button" aria-pressed={query.hands === 'one'} onClick={() => onQuery({ ...query, hands: 'one' })}>
-            单手
-          </button>
-          <button type="button" aria-pressed={query.hands === 'two'} onClick={() => onQuery({ ...query, hands: 'two' })}>
-            双手
-          </button>
-        </div>
-
-        <div className="segmented" role="group" aria-label="分组">
-          <span className="segmented-label">分组</span>
-          {GROUPS.map((item) => (
-            <button
-              key={item.value}
-              type="button"
-              aria-pressed={group === item.value}
-              onClick={() => onQuery({ ...query, group: item.value })}
-            >
-              {item.label}
+        {/* 不常改的三项收在一起，免得把曲子挤到屏幕外。改过的话就一直展开，不会忘了还开着筛选。 */}
+        <details className="library-more" open={moreFilters || narrowed} onToggle={(event) => setMoreFilters(event.currentTarget.open)}>
+          <summary>单双手、分组和排序</summary>
+          <div className="segmented" role="group" aria-label="声部">
+            <button type="button" aria-pressed={query.hands === 'all'} onClick={() => onQuery({ ...query, hands: 'all' })}>
+              全部
             </button>
-          ))}
-        </div>
-
-        <div className="segmented" role="group" aria-label="排序">
-          <span className="segmented-label">排序</span>
-          {SORTS.map((item) => (
-            <button
-              key={item.value}
-              type="button"
-              aria-pressed={sort === item.value}
-              onClick={() => onQuery({ ...query, sort: item.value })}
-            >
-              {item.label}
+            <button type="button" aria-pressed={query.hands === 'one'} onClick={() => onQuery({ ...query, hands: 'one' })}>
+              单手
             </button>
-          ))}
-        </div>
+            <button type="button" aria-pressed={query.hands === 'two'} onClick={() => onQuery({ ...query, hands: 'two' })}>
+              双手
+            </button>
+          </div>
+
+          <div className="segmented" role="group" aria-label="分组">
+            <span className="segmented-label">分组</span>
+            {GROUPS.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                aria-pressed={group === item.value}
+                onClick={() => onQuery({ ...query, group: item.value })}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="segmented" role="group" aria-label="排序">
+            <span className="segmented-label">排序</span>
+            {SORTS.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                aria-pressed={sort === item.value}
+                onClick={() => onQuery({ ...query, sort: item.value })}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </details>
       </div>
 
       {/* 搜索时把结果顶到最上面；正在导入时保留「我的曲谱」，免得导入到一半被收掉。 */}
       {(!searching || importing) && (
       <>
-      <section className="library-section">
-        <h3>最近练习</h3>
-        {recent.length === 0 ? (
-          <p className="device-note">还没有练过的曲子。</p>
-        ) : (
-          <div className="recent">
-            {recent.map((piece) => (
-              <button key={piece.id} type="button" onClick={() => onOpen(piece)}>
-                {pieceTitle(piece)}
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
-
       <section
         className="library-section"
         onDragOver={(event) => event.preventDefault()}
@@ -291,7 +298,9 @@ export function LibraryTab({
                   value={score.tag ?? ''}
                   onChange={(event) => onTagSaved(score.id, event.target.value)}
                 />
-                <button type="button" className="button stop" onClick={() => onDeleteSaved(score.id)}>删除</button>
+                <button type="button" className="button stop" onClick={() => {
+                  if (window.confirm(`删除「${score.title}」？删掉后找不回来。`)) onDeleteSaved(score.id)
+                }}>删除</button>
               </li>
             ))}
           </ul>
@@ -313,14 +322,10 @@ export function LibraryTab({
             </button>
           )}
           {!searching && <div className="library-shelf-actions">
-            <button type="button" className="button ghost" onClick={() => setFolded({})}>
+            <button type="button" className="button ghost" onClick={() => setOpened(Object.fromEntries(shelves.map((shelf) => [shelf.composer, true])))}>
               全部展开
             </button>
-            <button
-              type="button"
-              className="button ghost"
-              onClick={() => setFolded(Object.fromEntries(shelves.map((shelf) => [shelf.composer, true])))}
-            >
+            <button type="button" className="button ghost" onClick={() => setOpened({})}>
               全部收起
             </button>
           </div>}
@@ -357,7 +362,7 @@ export function LibraryTab({
           <div className="library-shelves">
             {shelves.map((shelf) => {
               // 默认收起，只看到作曲家列表。
-              const open = folded[shelf.composer] ?? false
+              const open = opened[shelf.composer] ?? false
               const activeHere = shelf.pieces.some((piece) => piece.id === activeId)
               const zh = group === 'composer' ? composerZh(shelf.composer) : ''
               return (
@@ -366,7 +371,7 @@ export function LibraryTab({
                     type="button"
                     className="composer-shelf-head"
                     aria-expanded={open}
-                    onClick={() => setFolded((current) => ({ ...current, [shelf.composer]: !open }))}
+                    onClick={() => setOpened((current) => ({ ...current, [shelf.composer]: !open }))}
                   >
                     <span className="composer-shelf-caret" aria-hidden="true">{open ? '▾' : '▸'}</span>
                     <strong>{zh ? `${zh} · ${shelf.name}` : shelf.name}</strong>

@@ -38,6 +38,8 @@ import { ContinueBar } from './ContinueBar'
 import { bankNumber, useQuestionBank } from './useQuestionBank'
 import { DemoBar } from './DemoBar'
 import type { ScoreHandle } from './ScoreView'
+import { EaseOffer, useEaseTempo } from './useEaseTempo'
+import { recall, remember, wholeNumber } from './remember'
 import { useDrill, type DrillFlashes } from './useDrill'
 import { timingForExercise } from '../train/timing'
 
@@ -57,11 +59,12 @@ interface RhythmPanelProps {
 type RhythmKind = 'line' | 'offbeat' | 'poly' | 'hands' | 'beat' | 'pulse' | 'piece'
 
 export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes, onSaved, continuous, onContinuous }: RhythmPanelProps) {
-  const [level, setLevel] = useState(1)
+  // Null until the history says how far the player has got, unless a level was picked before.
+  const [level, setLevel] = useState(() => recall('rhythm-level', wholeNumber(1, RHYTHM_LEVELS.length)))
   const [kind, setKind] = useState<RhythmKind>('line')
   const [offbeatPattern, setOffbeatPattern] = useState<OffbeatPattern>('pure')
   const [polyPattern, setPolyPattern] = useState<PolyrhythmPattern>('3v2-slow')
-  const [bpm, setBpm] = useState(72)
+  const [bpm, setBpm] = useState(() => recall('rhythm-bpm', wholeNumber(40, 144)) ?? 72)
   const [autoTempo, setAutoTempo] = useState(true)
   const [metronome, setMetronome] = useState(true)
   const [metroMode, setMetroMode] = useState<MetronomeMode>('quarter')
@@ -110,7 +113,11 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes,
       firstAttempt: run.firstAttempt,
     }))
   const unlocked = unlockedThrough(takes, RHYTHM_LEVELS.length)
-  const spec = rhythmLevel(Math.min(level, unlocked))
+  const spec = rhythmLevel(Math.min(level ?? 1, unlocked))
+  useEffect(() => {
+    if (level != null) remember('rhythm-level', level)
+    else if (runs.length > 0) setLevel(unlocked)
+  }, [level, runs, unlocked])
   const bank = useQuestionBank(bankFileName('r', spec.id), kind === 'line')
 
   const offbeatSpec = OFFBEAT_PATTERNS.find((item) => item.id === offbeatPattern) ?? OFFBEAT_PATTERNS[0]!
@@ -186,6 +193,9 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes,
       if (itemId) attempted.current.add(itemId)
       const clean = accuracy >= PITCH_GATE && timing >= TIME_GATE
       setLastClean(clean)
+      // A take nobody played says nothing about the tempo.
+      const climbed = take.events.length > 0 && ease.note({ item: easeItem, bpm, clean }).climbed
+      if (kind === 'line' && !ease.easing()) remember('rhythm-bpm', bpm)
       void saveTrainRunAndTake(take, {
         mode,
         level: kind === 'line' ? spec.id : 0,
@@ -214,7 +224,7 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes,
         }
         if (shouldAutoAdvance(continuousRef.current, clean)) setHold(3)
       }
-      if (autoTempo && clean) setBpm((value) => Math.min(Math.round(spec.startBpm * 1.5), value + 5))
+      if (autoTempo && clean && !climbed) setBpm((value) => Math.min(Math.round(spec.startBpm * 1.5), value + 5))
     },
   })
 
@@ -257,6 +267,8 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes,
     void drill.start()
   }
   goNextRef.current = goNext
+  const easeItem = `${kind}:${kind === 'offbeat' ? offbeatPattern : kind === 'poly' ? polyPattern : bank.current?.id ?? ''}:${seed}`
+  const ease = useEaseTempo(bpm, setBpm, retryItem)
 
   useEffect(() => {
     setSession({ done: 0, clean: 0 })
@@ -297,7 +309,7 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes,
 
   return (
     <div className="train-pane">
-      <LevelRail count={RHYTHM_LEVELS.length} prefix="R" value={spec.id} unlocked={unlocked} stars={(id) => levelStars(takes, id)} onChange={setLevel} />
+      <LevelRail passesLeft={MASTERY_TAKES - qualifyingCount(takes, unlocked)} count={RHYTHM_LEVELS.length} prefix="R" value={spec.id} unlocked={unlocked} stars={(id) => levelStars(takes, id)} onChange={setLevel} />
       <div className="train-bar">
         <div className="segmented" role="group" aria-label="节奏题型">
           <button type="button" aria-pressed={kind === 'line'} onClick={() => { setReport(null); setKind('line') }}>单行</button>
@@ -415,6 +427,7 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes,
         judgements={drill.judgements}
         perfectMs={drill.perfectMs}
       />
+      {report && !busy && <EaseOffer bpm={ease.offerFor(easeItem)} onAccept={ease.accept} />}
       <div className="score-frame train-score">
         <Suspense fallback={<div className="score-skeleton" aria-label="正在打开乐谱" />}>
           <ScoreView xml={exercise.xml} notes={exercise.notes} ref={scoreRef} onReady={() => {}} onError={() => {}} />
@@ -477,7 +490,7 @@ export function RhythmPanel({ active, latencyOffsetMs, piece, onBind, onFlashes,
             setHold(null)
             setReport(null)
             if (bank.current) bank.commitRecent([...bank.recentIds(), bank.current.id].slice(-8))
-            setLevel((value) => Math.min(RHYTHM_LEVELS.length, value + 1))
+            setLevel(Math.min(RHYTHM_LEVELS.length, spec.id + 1))
           }}
           onStay={() => {
             declined.current.add(spec.id)

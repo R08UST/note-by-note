@@ -16,6 +16,8 @@ import { DrillHint, HeatKeys, LevelInfo, LevelRail, StartStop } from './TrainBit
 import { DemoBar } from './DemoBar'
 import { describeNotes } from './format'
 import type { ScoreHandle } from './ScoreView'
+import { EaseOffer, useEaseTempo } from './useEaseTempo'
+import { recall, remember, wholeNumber } from './remember'
 import { useDrill, type DrillFlashes } from './useDrill'
 
 const ScoreView = lazy(() => import('./ScoreView').then((mod) => ({ default: mod.ScoreView })))
@@ -34,10 +36,11 @@ interface SightPanelProps {
 const CARDS = 8
 
 export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved, onCheckpoint, continuous, onContinuous }: SightPanelProps) {
-  const [level, setLevel] = useState(1)
+  // Null until the history says how far the player has got, unless a level was picked before.
+  const [level, setLevel] = useState(() => recall('sight-level', wholeNumber(1, SIGHT_LEVELS.length)))
   const [kind, setKind] = useState<'flash' | 'phrase' | 'weak'>('phrase')
   const [hand, setHand] = useState<'R' | 'L' | 'both'>('R')
-  const [bpm, setBpm] = useState(SIGHT_LEVELS[0]?.startBpm ?? 60)
+  const [bpm, setBpm] = useState(() => recall('sight-bpm', wholeNumber(40, 132)) ?? SIGHT_LEVELS[0]?.startBpm ?? 60)
   const [metronome, setMetronome] = useState(true)
   const [extraCountIn, setExtraCountIn] = useState(false)
   const [hints, setHints] = useState(false)
@@ -88,7 +91,11 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved
       firstAttempt: run.firstAttempt,
     }))
   const unlocked = unlockedThrough(takes, SIGHT_LEVELS.length)
-  const spec = sightLevel(Math.min(level, unlocked))
+  const spec = sightLevel(Math.min(level ?? 1, unlocked))
+  useEffect(() => {
+    if (level != null) remember('sight-level', level)
+    else if (takes.length > 0) setLevel(unlocked)
+  }, [level, takes.length, unlocked])
   const phraseLike = kind !== 'flash'
   // Only standard phrase drills come from the fixed bank; weak-point mode generates targeted phrases live.
   const useBank = kind === 'phrase'
@@ -169,8 +176,13 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved
       setSession((value) => ({ done: value.done + 1, clean: value.clean + (clean ? 1 : 0) }))
       if (strikes.current.level !== spec.id) strikes.current = { level: spec.id, scores: [] }
       strikes.current.scores.push(timing === 'strict' ? Math.min(accuracy, onTime) : accuracy)
-      if (spec.id > 1 && shouldStepBack(strikes.current.scores)) {
+      // Slowing down comes first when one item keeps failing. An easier level is offered once that has not helped.
+      const eased = ease.easing()
+      const slower = timing === 'strict' && take.events.length > 0 && ease.note({ item: easeItem, bpm, clean }).offered
+      if (!ease.easing()) remember('sight-bpm', bpm)
+      if (spec.id > 1 && shouldStepBack(strikes.current.scores) && (eased || !slower)) {
         strikes.current.scores = []
+        ease.dismiss()
         setOffer('down')
       }
       if (firstAttempt && clean && !declined.current.has(spec.id) && spec.id < SIGHT_LEVELS.length) {
@@ -275,6 +287,8 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved
     void drill.start()
   }
   goNextRef.current = goNext
+  const easeItem = `${hand}:${phrase.itemId || phrase.seed}`
+  const ease = useEaseTempo(bpm, setBpm, retryItem)
 
   useEffect(() => {
     setSession({ done: 0, clean: 0 })
@@ -331,7 +345,7 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved
 
   return (
     <div className="train-pane">
-      <LevelRail count={SIGHT_LEVELS.length} prefix="S" value={spec.id} unlocked={unlocked} stars={(id) => levelStars(takes, id)} onChange={setLevel} />
+      <LevelRail passesLeft={MASTERY_TAKES - qualifyingCount(takes, unlocked)} count={SIGHT_LEVELS.length} prefix="S" value={spec.id} unlocked={unlocked} stars={(id) => levelStars(takes, id)} onChange={setLevel} />
       <div className="train-bar">
         <div className="segmented" role="group" aria-label="视奏题型">
           <button type="button" aria-pressed={kind === 'phrase'} onClick={() => { setReport(null); setHold(null); setKind('phrase') }}>短句</button>
@@ -404,6 +418,7 @@ export function SightPanel({ active, latencyOffsetMs, onBind, onFlashes, onSaved
         <p className="train-hint">{flashNote || (flashing ? '弹出这个音' : '弹任意键发牌')}</p>
       )}
       {hints && hintList.length > 0 && <span className="note-hint">{describeNotes(hintList)}</span>}
+      {phraseLike && timing === 'strict' && report && !busy && <EaseOffer bpm={ease.offerFor(easeItem)} onAccept={ease.accept} />}
       {shown && (
         <div className="score-frame train-score">
           <Suspense fallback={<div className="score-skeleton" aria-label="正在打开乐谱" />}>

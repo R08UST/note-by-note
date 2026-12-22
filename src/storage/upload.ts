@@ -135,7 +135,7 @@ function sendTrainTake(run: Omit<TrainRunRecord, 'id'>, take: DrillTake): Promis
 /** Save a finished drill locally, and queue its take for the collector. */
 export function saveTrainRunAndTake(take: DrillTake, run: Omit<TrainRunRecord, 'id'>): Promise<void> {
   void sendTrainTake(run, take)
-  return saveTrainRun(run)
+  return saveTrainRun({ ...run, latencyOffsetMs: take.latencyOffsetMs })
 }
 
 /** Ask the browser not to clear this site's storage under pressure. */

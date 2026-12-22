@@ -91,6 +91,13 @@ describe('timing readout', () => {
     expect(readTiming(notes, take(() => 10), 120).lines).toEqual(['又准又稳。'])
   })
 
+  it('does not call a take steady when notes were missed', () => {
+    const one = readTiming(notes, take((index) => (index === 0 ? null : 10)), 120).lines
+    expect(one).toEqual(['打中的都准，差在漏掉的音。', '漏了 1 个音。'])
+    const mostly = readTiming(notes, take((index) => (index === 0 ? 10 : null)), 120).lines
+    expect(mostly[0]).toBe('漏了 7 个音。')
+  })
+
   it('calls out when off-beats are noticeably weaker than on-beats', () => {
     const eighthNotes = generatePulse('eighth', 1).notes
     const judgements: Judgement[] = eighthNotes.map((note) => {

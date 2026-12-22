@@ -273,7 +273,7 @@ export function TechniquePanel({ kind, active, latencyOffsetMs, onBind, onFlashe
 
   return (
     <div className="train-pane">
-      <LevelRail count={levels.length} prefix={PREFIX[kind]} value={spec.id} unlocked={unlocked} stars={(id) => levelStars(takes, id)} onChange={pickLevel} />
+      <LevelRail passesLeft={MASTERY_TAKES - qualifyingCount(takes, unlocked)} count={levels.length} prefix={PREFIX[kind]} value={spec.id} unlocked={unlocked} stars={(id) => levelStars(takes, id)} onChange={pickLevel} />
       <div className="recent" aria-label="这一级的条目">
         {spec.items.map((entry, entryIndex) => (
           <button key={entry.id} type="button" aria-pressed={entry.id === item?.id} onClick={() => { setSpot(null); setIndex(entryIndex); setReport(''); setHold(null) }}>

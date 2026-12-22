@@ -21,6 +21,11 @@ export function keyboardBounds(notes: ScoreNote[]): { low: number; high: number 
   return { low, high }
 }
 
+/** Widen a range so both ends are white keys. A black key at the end would hang over the edge of the keybed. */
+export function whiteEdges(low: number, high: number): { low: number; high: number } {
+  return { low: isBlack(low) ? low - 1 : low, high: isBlack(high) ? high + 1 : high }
+}
+
 /**
  * Where a key sits on the keybed, as fractions of its width. White keys share the row
  * evenly, and a black key is centred on the edge after the white key below it.

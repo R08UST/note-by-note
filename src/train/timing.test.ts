@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CALIBRATION_MAX_SPREAD_MS, MIN_WINDOW_MS, ioiRatio, medianOffset, nearestBeatSample, summarizeCalibration, timingForExercise } from './timing'
+import { CALIBRATION_MAX_SPREAD_MS, MIN_WINDOW_MS, calibrationDrift, calibrationProgress, ioiRatio, medianOffset, nearestBeatSample, summarizeCalibration, timingForExercise } from './timing'
 import type { ScoreNote } from '../judge/types'
 
 const quarter: ScoreNote = { id: 'q', pitch: 60, beat: 0, duration: 1, hand: 'R', measure: 1 }
@@ -56,5 +56,35 @@ describe('timing windows', () => {
     const shaky = summarizeCalibration([-60, 80, -35, 95, 10, -50, 70, 20])
     expect(shaky.spreadMs).toBeGreaterThan(CALIBRATION_MAX_SPREAD_MS)
     expect(shaky.stable).toBe(false)
+  })
+
+  it('leaves a single stray tap out of the calibration', () => {
+    const result = summarizeCalibration([140, 145, 138, 380, 142, 150, 139, 144])
+    expect(result.offsetMs).toBe(142)
+    expect(result.stable).toBe(true)
+  })
+
+  it('ignores the warm-up taps and finishes after eight steady ones', () => {
+    const steady = [140, 145, 138, 142, 150, 139, 144, 141]
+    expect(calibrationProgress([-300])).toMatchObject({ warmingUp: true, counted: 0, result: null })
+    expect(calibrationProgress([-300, 60, ...steady.slice(0, 7)])).toMatchObject({ warmingUp: false, counted: 7, result: null })
+    expect(calibrationProgress([-300, 60, ...steady]).result).toMatchObject({ offsetMs: 142, stable: true })
+  })
+
+  it('gives an unsteady start more taps to settle, and gives up as unsteady in the end', () => {
+    const shaky = [-60, 80, -35, 95, 10, -50, 70, 20]
+    expect(calibrationProgress([0, 0, ...shaky]).result).toBeNull()
+    expect(calibrationProgress([0, 0, ...shaky.slice(0, 4), 40, 42, 45, 38, 41, 44, 39, 43]).result).toMatchObject({ offsetMs: 42, stable: true })
+    expect(calibrationProgress([0, 0, ...shaky, ...shaky]).result).toMatchObject({ stable: false })
+  })
+
+  it('notices when recent takes lean to one side under the calibration in use', () => {
+    const run = (meanOffsetMs: number, index: number, latencyOffsetMs = 142) => ({ createdAt: index, scoredTiming: true, meanOffsetMs, latencyOffsetMs })
+    const late = [40, 55, 20, 60, 45, 38, 70, 41, -5, 52]
+    expect(calibrationDrift(late.map((value, i) => run(value, i)), 142)).toBe(43)
+    // Takes played under another calibration say nothing about this one.
+    expect(calibrationDrift(late.map((value, i) => run(value, i, 68)), 142)).toBeNull()
+    expect(calibrationDrift(late.slice(0, 5).map((value, i) => run(value, i)), 142)).toBeNull()
+    expect(calibrationDrift([60, -50, 70, -40, 55, -45, 80, 40].map((value, i) => run(value, i)), 142)).toBeNull()
   })
 })

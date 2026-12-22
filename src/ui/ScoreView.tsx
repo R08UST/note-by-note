@@ -212,6 +212,8 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
   const annotationsRef = useRef(annotations)
   const selectedNoteIdRef = useRef(selectedNoteId)
   const beatRef = useRef<number | null>(null)
+  /** The sheet `beatRef` belongs to. */
+  const beatXmlRef = useRef(xml)
   const zoomRef = useRef(zoom)
   const compactRef = useRef(compact)
   const onLinesHeightRef = useRef(onLinesHeight)
@@ -438,6 +440,9 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
     if (!host) return
     let cancelled = false
     let resize: ResizeObserver | null = null
+    // A new sheet starts at its first note, not at the beat the last one stopped on.
+    if (beatXmlRef.current !== xml) beatRef.current = null
+    beatXmlRef.current = xml
     const osmd = new OpenSheetMusicDisplay(host, {
       autoResize: false,
       backend: 'svg',
@@ -600,7 +605,11 @@ export function ScoreView({ xml, notes, ref, span, onReady, onError, onMeasure, 
           drawAnnotations()
           walkedRef.current = -1
           if (beatRef.current != null) seekRef.current(beatRef.current)
-          else osmd.cursor.show()
+          else {
+            // The walk above left the line at the end of the sheet.
+            osmd.cursor.reset()
+            osmd.cursor.show()
+          }
           if (!cancelled) {
             onReadyRef.current({
               matched: entries.size,

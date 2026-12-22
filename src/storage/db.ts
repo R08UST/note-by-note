@@ -95,6 +95,8 @@ export interface TrainRunRecord {
   spreadMs: number | null
   bpm: number
   scoredTiming: boolean
+  /** Latency calibration the take was judged with. Missing on older runs. */
+  latencyOffsetMs?: number
   hand?: 'R' | 'L' | 'both'
   seed?: number
   firstAttempt?: boolean

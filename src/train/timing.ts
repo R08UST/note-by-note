@@ -47,6 +47,70 @@ export interface CalibrationResult {
   stable: boolean
 }
 
+/** A tap this far from the median was a stray or a lost beat, not a sample of the latency. */
+const STRAY_TAP_MS = 120
+/** The first taps are spent finding the beat, so they are not counted. */
+export const WARMUP_TAPS = 2
+/** Taps a result is taken from. */
+export const CALIBRATION_TAPS = 8
+/** Counted taps before an unsteady calibration gives up. */
+export const CALIBRATION_MAX_TAPS = 16
+
+export interface CalibrationProgress {
+  warmingUp: boolean
+  /** Counted taps so far. */
+  counted: number
+  /** Set once the taps are steady, or once there have been too many to go on. */
+  result: CalibrationResult | null
+}
+
+/**
+ * Where a calibration stands after these taps, oldest first. It looks at the latest eight, so a
+ * player who starts unsteadily gets more taps to settle instead of a bad result.
+ */
+export function calibrationProgress(taps: readonly number[]): CalibrationProgress {
+  const counted = taps.slice(WARMUP_TAPS)
+  const latest = summarizeCalibration(counted.slice(-CALIBRATION_TAPS))
+  const enough = counted.length >= CALIBRATION_TAPS && latest.stable
+  return {
+    warmingUp: taps.length < WARMUP_TAPS,
+    counted: counted.length,
+    result: enough || counted.length >= CALIBRATION_MAX_TAPS ? latest : null,
+  }
+}
+
+/** Timed takes needed before their lean says anything about the calibration. */
+const DRIFT_TAKES = 8
+/** A lean smaller than this is ordinary playing. */
+export const DRIFT_MS = 40
+
+/**
+ * How far recent timed takes lean to one side of the beat under the calibration in use, in ms, or
+ * null when they do not. One take leans by tens of ms on its own, so it needs most of the latest ten
+ * to agree. ponytail: this cannot tell a stale calibration from dragging, so it only ever suggests
+ * calibrating again and never changes the offset.
+ */
+export function calibrationDrift(
+  runs: readonly { createdAt: number; scoredTiming: boolean; meanOffsetMs: number | null; latencyOffsetMs?: number }[],
+  currentMs: number,
+): number | null {
+  const means = runs
+    .filter((run) => run.scoredTiming && run.latencyOffsetMs === currentMs && run.meanOffsetMs != null)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, 10)
+    .map((run) => run.meanOffsetMs as number)
+  if (means.length < DRIFT_TAKES) return null
+  const lean = medianOffset(means)
+  if (Math.abs(lean) < DRIFT_MS) return null
+  const agree = means.filter((value) => Math.sign(value) === Math.sign(lean)).length
+  return agree / means.length >= 0.8 ? lean : null
+}
+
+/** The range the offset may take, wide enough for Bluetooth headphones. */
+export function clampLatency(offsetMs: number): number {
+  return Math.min(400, Math.max(-200, Math.round(offsetMs)))
+}
+
 /** Median tap-minus-click offset. Positive means the tap arrived after the click. */
 export function medianOffset(samples: readonly number[]): number {
   if (samples.length === 0) return 0
@@ -58,12 +122,14 @@ export function medianOffset(samples: readonly number[]): number {
 
 /** Summarize calibration taps with both the robust median offset and the sample spread. */
 export function summarizeCalibration(samples: readonly number[]): CalibrationResult {
-  const offsetMs = medianOffset(samples)
-  if (samples.length < 2) return { offsetMs, spreadMs: 0, stable: true }
-  const mean = samples.reduce((sum, value) => sum + value, 0) / samples.length
-  const variance = samples.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (samples.length - 1)
+  const center = medianOffset(samples)
+  const kept = samples.filter((value) => Math.abs(value - center) <= STRAY_TAP_MS)
+  const offsetMs = medianOffset(kept)
+  if (kept.length < 2) return { offsetMs: center, spreadMs: 0, stable: samples.length < 2 }
+  const mean = kept.reduce((sum, value) => sum + value, 0) / kept.length
+  const variance = kept.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (kept.length - 1)
   const spreadMs = Math.round(Math.sqrt(variance))
-  return { offsetMs, spreadMs, stable: spreadMs <= CALIBRATION_MAX_SPREAD_MS }
+  return { offsetMs, spreadMs, stable: spreadMs <= CALIBRATION_MAX_SPREAD_MS && kept.length >= samples.length * 0.75 }
 }
 
 /**

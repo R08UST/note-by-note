@@ -83,7 +83,7 @@ export function nowPlayingLine(piece: {
   return [name, piece.composer, piece.level].filter((part) => part.trim()).join(' · ')
 }
 
-const QUICK_PICK_IDS = ['os-twinkle-twinkle-little-star', 'demo-light-steps', 'demo-sunday-chords']
+const QUICK_PICK_IDS = ['os-twinkle-twinkle-little-star', 'os-ode-to-joy', 'os-mary-had-a-little-lamb']
 
 /** Three easy pieces for the empty practice stand. Falls back to the first L1 scores. */
 export function quickPicks(pieces: readonly CatalogPiece[]): CatalogPiece[] {

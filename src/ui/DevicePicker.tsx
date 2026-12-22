@@ -36,7 +36,7 @@ export function DevicePicker({
       {!supported && <p className="device-note">Web MIDI 需要在 Chrome 或 Edge 里打开本机页面。</p>}
       {supported && !enabled && (
         <button type="button" className="button ghost" onClick={onEnable} disabled={busy}>
-          {busy ? '正在请求…' : '打开 MIDI'}
+          {busy ? '正在请求…' : '连接 MIDI 键盘'}
         </button>
       )}
       {enabled && (

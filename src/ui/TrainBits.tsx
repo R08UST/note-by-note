@@ -53,6 +53,7 @@ export function LevelRail({
   unlocked,
   stars,
   prefix = 'L',
+  passesLeft,
   onChange,
 }: {
   count: number
@@ -61,6 +62,8 @@ export function LevelRail({
   stars: (level: number) => 0 | 1 | 2 | 3
   onChange: (level: number) => void
   prefix?: string
+  /** Items still to pass on the highest open level before the next one opens. */
+  passesLeft: number
 }) {
   return (
     <div className="level-rail" role="listbox" aria-label="级别">
@@ -77,10 +80,10 @@ export function LevelRail({
             disabled={!open}
             className={value === level ? 'level-chip is-selected' : 'level-chip'}
             onClick={() => onChange(level)}
-            title={open ? mark : '先通过上一级'}
+            title={open ? mark : level === unlocked + 1 ? `${prefix}${unlocked} 再过 ${passesLeft} 题就解锁，要第一次弹就过` : '先通过上一级'}
           >
             <strong>{prefix}{level}</strong>
-            <span>{open ? mark : '锁定'}</span>
+            <span>{open ? mark : level === unlocked + 1 ? `差 ${passesLeft} 题` : '锁定'}</span>
           </button>
         )
       })}

@@ -34,6 +34,9 @@ import { keyboardBounds, Keyboard } from './Keyboard'
 import type { ScoreHandle } from './ScoreView'
 import { SummaryPanel } from './SummaryPanel'
 import { LatencyCalibrator } from './LatencyCalibrator'
+import { DriftNotice } from './DriftNotice'
+import { PanelBoundary } from './PanelBoundary'
+import { calibrationDrift } from '../train/timing'
 import { TrainHistory } from './TrainHistory'
 import { METRONOME_MODES, type MetronomeMode } from '../transport/metronome'
 import { usePractice } from './usePractice'
@@ -150,6 +153,10 @@ export function PracticeApp() {
   const [runs, setRuns] = useState<RunRecord[]>([])
   const [savedScores, setSavedScores] = useState<SavedScore[]>([])
   const [trainRuns, setTrainRuns] = useState<TrainRunRecord[]>([])
+  /** The calibration whose drift notice the player waved away. */
+  const [driftIgnoredAt, setDriftIgnoredAt] = useState<number | null>(null)
+  const driftMs = useMemo(() => calibrationDrift(trainRuns, latencyOffsetMs), [trainRuns, latencyOffsetMs])
+  const drift = driftIgnoredAt === latencyOffsetMs ? null : driftMs
   const [catalog, setCatalog] = useState<CatalogPiece[]>([])
   const [catalogReady, setCatalogReady] = useState(false)
   const [lastLibraryId, setLastLibraryId] = useState('')
@@ -596,11 +603,13 @@ export function PracticeApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  const closePicker = () => {
+    setPickerOpen(false)
+    if (hashOpensPicker(window.location.hash)) window.location.hash = 'practice'
+  }
+
   const finishPick = () => {
-    if (narrowScreen()) {
-      setPickerOpen(false)
-      if (hashOpensPicker(window.location.hash)) window.location.hash = 'practice'
-    }
+    if (narrowScreen()) closePicker()
   }
 
   const choosePiece = (next: LoadedPiece, keepPicker = false) => {
@@ -757,9 +766,47 @@ export function PracticeApp() {
     window.setTimeout(() => searchRef.current?.focus(), 0)
   }
 
+  /** The library was opened from the focus view, which comes back once a piece is chosen or the library is closed. */
+  const pickingFromFocus = useRef(false)
+  const pickFromFocus = () => {
+    pickingFromFocus.current = true
+    setFocusMode(false)
+    openPicker()
+  }
+  const backToFocus = () => {
+    if (!pickingFromFocus.current) return
+    pickingFromFocus.current = false
+    closePicker()
+    setFocusMode(true)
+  }
+  const backToFocusRef = useRef(backToFocus)
+  backToFocusRef.current = backToFocus
+  useEffect(() => backToFocusRef.current(), [piece?.id])
+
+  // A menu closes when the player clicks elsewhere or presses Esc, like any other menu.
+  useEffect(() => {
+    const openMenu = () => document.querySelector<HTMLDetailsElement>('.more-menu[open]')
+    const down = (event: PointerEvent) => {
+      const menu = openMenu()
+      if (menu && !menu.contains(event.target as Node)) menu.open = false
+    }
+    const key = (event: KeyboardEvent) => {
+      const menu = event.key === 'Escape' ? openMenu() : null
+      if (!menu) return
+      event.stopPropagation()
+      menu.open = false
+    }
+    window.addEventListener('pointerdown', down, true)
+    window.addEventListener('keydown', key, true)
+    return () => {
+      window.removeEventListener('pointerdown', down, true)
+      window.removeEventListener('keydown', key, true)
+    }
+  }, [])
+
   const collapsePicker = () => {
-    setPickerOpen(false)
-    if (hashOpensPicker(window.location.hash)) window.location.hash = 'practice'
+    backToFocus()
+    closePicker()
   }
 
   // Every piece opens whole, from the beginning, with nothing looping. Only its loop settings are remembered.
@@ -1314,7 +1361,7 @@ export function PracticeApp() {
                     <summary className="button ghost">更多</summary>
                     <div className="more-panel">
                       <div className="toolbar-group">
-                        <label className="field">循环遍数
+                        <label className="field" title="0 表示一直循环">循环遍数（0 = 一直循环）
                           <input type="number" min={0} max={20} value={loopLimit} onChange={(event) => setLoopLimit(Math.max(0, Number(event.target.value) || 0))} />
                         </label>
                       </div>
@@ -1348,7 +1395,6 @@ export function PracticeApp() {
                           卡住时在谱上标出音名
                         </label>
                       )}
-                      <p className="device-note">空格开始或停止，专注时按 Esc 显示工具。点音符就从那个音开始，练习范围不变。在谱上拖过几个小节就循环那几小节，拖到上下边缘会自动翻过去，按住 Shift 再点就选到那个音。方向键换音，Alt+方向键换小节，Home 回到开头。循环遍数 0 表示一直循环。播放中也可以点谱上的音或小节，音乐会从那里接着放。</p>
                       <div className="listen-menu-host">
                         <span className="segmented-label">播放</span>
                         <div className="segmented" role="group" aria-label="播放哪只手">
@@ -1365,6 +1411,18 @@ export function PracticeApp() {
                         </div>
                         <div ref={setMenuHost} />
                       </div>
+                      <details className="gesture-help">
+                        <summary>谱面手势和快捷键</summary>
+                        <dl>
+                          <dt>点一个音</dt><dd>从那里开始。正在播放时，音乐从那里接着放</dd>
+                          <dt>拖过几个小节</dt><dd>循环那几小节，拖到上下边缘会自动翻过去</dd>
+                          <dt>Shift + 点</dt><dd>从起点选到那个音</dd>
+                          <dt>空格</dt><dd>开始或停止</dd>
+                          <dt>← →</dt><dd>换音，加 Alt 换小节</dd>
+                          <dt>Home</dt><dd>回到开头</dd>
+                          <dt>Esc</dt><dd>专注时显示全部工具</dd>
+                        </dl>
+                      </details>
                     </div>
                   </details>
                 </div>
@@ -1436,7 +1494,7 @@ export function PracticeApp() {
                   )}
                   <div className="score-meta">
                     <span>{piece.titleZh?.trim() || piece.title}</span>
-                      <span>
+                      <span className="hand-counts">
                       右手 {counts.R} · 左手 {counts.L}
                     </span>
                     {practice.status === 'idle' && practice.previous && (
@@ -1669,11 +1727,29 @@ export function PracticeApp() {
                       <button key={id} type="button" aria-pressed={hands === id} onClick={() => setHands(id)}>{label}</button>
                     ))}
                   </div>
+                  {/* Focus is how a piece opens, so the way of practising and the tempo have to be reachable from it. */}
+                  <div className="segmented" role="group" aria-label="练习方式">
+                    {([
+                      ['wait', '等我', '弹对了光标才往前走'],
+                      ['free', '自由拍', '按自己的速度弹，弹错不停'],
+                      ['rhythm', '跟拍', '跟着节拍器弹'],
+                    ] as const).map(([id, label, title]) => (
+                      <button key={id} type="button" aria-pressed={mode === id} disabled={runningNow} title={title} onClick={() => setMode(id)}>{label}</button>
+                    ))}
+                  </div>
+                  {mode === 'rhythm' && (
+                    <div className="tempo-step" role="group" aria-label="速度">
+                      <button type="button" className="button ghost icon" aria-label="慢 5" disabled={runningNow || bpm <= 40} onClick={() => setBpm((value) => Math.max(40, value - 5))}>−</button>
+                      <span title="每分钟几个四分音符">{bpm}</span>
+                      <button type="button" className="button ghost icon" aria-label="快 5" disabled={runningNow || bpm >= 160} onClick={() => setBpm((value) => Math.min(160, value + 5))}>+</button>
+                    </div>
+                  )}
+                  <button type="button" className="button ghost" disabled={runningNow} title="打开曲库，选好后回到这里" onClick={pickFromFocus}>换曲</button>
                   <button type="button" className="button ghost" onClick={() => setKeyboardOpen((open) => !open)}>{keyboardOpen ? '收起键盘' : '键盘'}</button>
                   {practice.summary && !reportOpen && (
                     <button type="button" className="button ghost" onClick={openReport}>成绩</button>
                   )}
-                  <button type="button" className="button ghost" title="显示速度、手、模式和曲库（Esc）" onClick={() => setFocusMode(false)}>显示工具</button>
+                  <button type="button" className="button ghost" title="显示全部工具和上方的分区（Esc）" onClick={() => setFocusMode(false)}>显示工具</button>
                 </div>
               </div>
             )}
@@ -1683,6 +1759,7 @@ export function PracticeApp() {
 
       {tab === 'train' && (
         <div className="tab-panel">
+          <PanelBoundary name="训练">
           <Suspense fallback={<p className="panel">正在打开训练…</p>}>
             <TrainTab
           active={tab === 'train'}
@@ -1699,13 +1776,26 @@ export function PracticeApp() {
           inputRef={trainInput}
           continuous={continuous}
           onContinuous={setContinuous}
+          notice={
+            drift != null && (
+              <DriftNotice
+                driftMs={drift}
+                onDismiss={() => setDriftIgnoredAt(latencyOffsetMs)}
+                onCalibrate={() => {
+                  window.location.hash = 'settings'
+                }}
+              />
+            )
+          }
         />
           </Suspense>
+          </PanelBoundary>
         </div>
       )}
 
       {tab === 'game' && (
         <div className="tab-panel">
+          <PanelBoundary name="游戏">
           <Suspense fallback={<p className="panel">正在打开游戏…</p>}>
             <GameTab
               active={tab === 'game'}
@@ -1730,11 +1820,13 @@ export function PracticeApp() {
               silent={sound.muted || sound.piano === 0}
             />
           </Suspense>
+          </PanelBoundary>
         </div>
       )}
 
       {omrMounted && (
         <div className={tab === 'omr' ? 'tab-panel' : 'tab-panel is-stashed'}>
+          <PanelBoundary name="识谱">
           <Suspense fallback={<p className="panel">正在打开识谱…</p>}>
             <OmrTab
               onPractice={useOmrPiece}
@@ -1743,6 +1835,7 @@ export function PracticeApp() {
               }}
             />
           </Suspense>
+          </PanelBoundary>
         </div>
       )}
 
@@ -1775,7 +1868,22 @@ export function PracticeApp() {
             电脑键盘也能弹音
           </label>
           <h3>延迟校准</h3>
-          <LatencyCalibrator value={latencyOffsetMs} onChange={setLatencyOffsetMs} bind={bindCalibrator} />
+          {drift != null && (
+            <DriftNotice
+              driftMs={drift}
+              onDismiss={() => setDriftIgnoredAt(latencyOffsetMs)}
+            />
+          )}
+          <LatencyCalibrator
+            active={tab === 'settings'}
+            value={latencyOffsetMs}
+            onChange={(next) => {
+              setLatencyOffsetMs(next)
+              // Freshly measured, so a lean that is left is the playing. The notice stays away.
+              setDriftIgnoredAt(next)
+            }}
+            bind={bindCalibrator}
+          />
           <details className="settings-more">
             <summary>手动输入偏移</summary>
           <label className="field latency">
@@ -1783,7 +1891,7 @@ export function PracticeApp() {
             <input
               type="number"
               min={-200}
-              max={300}
+              max={400}
               step={5}
               value={latencyOffsetMs}
               onChange={(event) => setLatencyOffsetMs(Number(event.target.value) || 0)}

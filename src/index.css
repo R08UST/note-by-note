@@ -175,6 +175,7 @@ input[type="range"] {
   padding: 0 10px;
   background: transparent;
   color: var(--muted);
+  white-space: nowrap;
 }
 .segmented button[aria-pressed="true"],
 .segmented button[aria-selected="true"] {
@@ -339,7 +340,7 @@ input[type="range"] {
 .weak-findings li span { flex: 1 1 14em; }
 .trouble-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 8px; font-size: 0.8rem; color: #7b6b5b; }
 .trouble-bar .button { padding: 2px 10px; font-size: 0.8rem; }
-.coach { margin: 4px 0 8px; font-size: 0.84rem; color: #5e5146; }
+.coach { margin: 4px 14px 8px; font-size: 0.84rem; color: #5e5146; }
 .coach p { margin: 0 0 6px; }
 .coach strong { color: var(--paper-ink); }
 .coach-good { color: var(--moss); font-style: normal; }
@@ -849,7 +850,8 @@ input[type="range"] {
 .toolbar .measure-field input { width: 2.8rem; text-align: center; }
 .toolbar .control-hint { display: none; }
 .toolbar .listen-bar.is-toolbar { display: inline-flex; align-items: center; gap: var(--space-1); flex-wrap: wrap; }
-.more-menu { position: relative; }
+/* The panel hangs from the whole toolbar, not from its button: the button wraps to the left edge, and the panel then ran off the screen. */
+.more-menu { position: static; }
 .more-menu > summary { list-style: none; }
 .more-menu > summary::-webkit-details-marker { display: none; }
 .more-panel {
@@ -857,7 +859,9 @@ input[type="range"] {
   z-index: 8;
   top: calc(100% + 6px);
   right: 0;
-  width: min(440px, 78vw);
+  width: min(440px, 100%);
+  max-height: 60vh;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -953,6 +957,7 @@ input[type="range"] {
 .timing-track i { position: absolute; top: 50%; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: currentColor; }
 .train-history { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .train-history h3 { margin: 0 0 4px; font-size: 0.95rem; }
+.drift-notice { display: flex; flex-direction: column; gap: 8px; }
 .calibrator-dot { width: 72px; height: 72px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg-sunken); }
 .calibrator-dot.is-on { background: var(--amber); color: var(--amber-ink); }
 .attribution.is-required { color: var(--amber); }
@@ -1111,6 +1116,14 @@ input[type="range"] {
 }
 .app.is-focus .listen-bar { left: 10px; }
 .app.is-focus .focus-dock { right: 10px; }
+.tempo-step { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.tempo-step span { min-width: 2.2em; text-align: center; }
+/* On a narrow screen the two bars would cover each other and the keyboard, so they join the page below the score. */
+@media (max-width: 1000px) {
+  .app.is-focus .practice-main { padding-bottom: var(--space-2); }
+  .app.is-focus .listen-bar,
+  .app.is-focus .focus-dock { position: static; order: 1; flex: none; flex-wrap: wrap; justify-content: center; border-radius: 20px; }
+}
 
 @media (max-width: 860px) {
   .practice-layout.has-piece.picker-open { grid-template-columns: 1fr; grid-template-rows: minmax(0, 42%) minmax(0, 1fr); }
@@ -1216,6 +1229,14 @@ input[type="range"] {
 .library-filters .field.search { order: -1; flex-wrap: nowrap; font-size: 0; }
 .library-filters .field.search input { font-size: var(--font-md); height: 36px; padding: 0 12px; }
 .library-section h3, .recent span { letter-spacing: 0.04em; }
+.gesture-help > summary { cursor: pointer; color: var(--muted); font-size: var(--font-sm); }
+.gesture-help dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: var(--space-2) 0 0; font-size: var(--font-sm); }
+.gesture-help dt { color: var(--ink); }
+.gesture-help dd { margin: 0; color: var(--muted); }
+.library-more > summary { cursor: pointer; color: var(--muted); font-size: var(--font-xs); padding: 4px 0; }
+.library-more > summary:hover { color: var(--ink); }
+.library-more[open] { display: grid; gap: 6px; }
+.panel-failed { align-self: center; max-width: 560px; }
 .empty-hint { font-size: 1.5rem; }
 
 /* ---------- Train ---------- */
@@ -1224,7 +1245,8 @@ input[type="range"] {
 .panel.train > .lede { margin: 0; font-size: var(--font-sm); }
 /* Children of the scrolling pane must keep their own height (the level rail was shrinking to 2px). */
 .train-pane > * { flex-shrink: 0; }
-.train-pane { gap: 10px; padding-right: 4px; }
+/* The gutter is kept free, so a report that makes the pane scroll does not narrow the score. */
+.train-pane { gap: 10px; padding-right: 4px; scrollbar-gutter: stable; }
 .level-chip:disabled { opacity: 0.4; }
 .train-pane > .segmented { align-self: flex-start; }
 /* One scroll area, not a scroller inside a scroller: the exercise score shows at full height. */
@@ -1349,6 +1371,12 @@ input[type="range"] {
   .tabs { grid-column: 1; grid-row: 2; justify-self: stretch; }
   .tabs a { flex: 1 0 auto; }
   .app > .tab-panel { grid-row: 3; }
+}
+/* All six tabs fit a phone, so none is hidden behind a sideways scroll. */
+@media (max-width: 560px) {
+  .tabs a { min-width: 0; padding: 0 8px; }
+  .segmented { height: auto; flex-wrap: wrap; border-radius: 20px; }
+  .hand-counts { display: none; }
 }
 
 /* Folded extras: settings that are set once, diagnostics, credits. */

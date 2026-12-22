@@ -437,7 +437,9 @@ export function readTiming(notes: readonly ScoreNote[], judgements: readonly Jud
       lines.push(`反拍平均${offMean > 0 ? '偏晚' : '偏早'} ${Math.round(Math.abs(offMean))} ms，重点盯两拍正中间。`)
     }
   }
-  if (lines.length === 0) lines.push('又准又稳。')
+  // Praise only a take that was played. One lucky hit among misses is not steady playing.
+  if (lines.length === 0 && missed === 0) lines.push('又准又稳。')
+  else if (lines.length === 0 && all.length > missed) lines.push('打中的都准，差在漏掉的音。')
   if (missed > 0) lines.push(`漏了 ${missed} 个音。`)
   const off = (row: MeasureTiming) => row.missed + row.offsets.filter((value) => Math.abs(value) > perfectMs).length
   const worst = measures.reduce((best, row) => (off(row) > off(best) ? row : best), measures[0]!)

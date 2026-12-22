@@ -1,10 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { PlayedEvent, ScoreNote } from '../judge/types'
 import { pitchForCode } from '../midi/keyboardMap'
 import { listTrainRuns } from '../storage/db'
 import type { DailyStep } from '../train/daily'
 import type { TimeSignature } from '../score/parseMusicXml'
-import { Keyboard } from './Keyboard'
+import { Keyboard, whiteEdges } from './Keyboard'
+import { oneOf, recall, remember } from './remember'
 import { RhythmPanel } from './RhythmPanel'
 import { SightPanel } from './SightPanel'
 import type { DrillFlashes } from './useDrill'
@@ -21,6 +22,8 @@ interface TrainTabProps {
   inputRef: { current: (event: PlayedEvent) => void }
   continuous: boolean
   onContinuous: (value: boolean) => void
+  /** Shown above the drills, for example that the latency calibration looks stale. */
+  notice?: ReactNode
 }
 
 type Pane = 'sight' | 'rhythm' | 'scale' | 'chord' | 'finger'
@@ -37,8 +40,8 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable
 }
 
-export function TrainTab({ active, keyboardEnabled, latencyOffsetMs, piece, onSaved, onCheckpoint, inputRef, continuous, onContinuous }: TrainTabProps) {
-  const [pane, setPane] = useState<Pane>('finger')
+export function TrainTab({ active, keyboardEnabled, latencyOffsetMs, piece, onSaved, onCheckpoint, inputRef, continuous, onContinuous, notice }: TrainTabProps) {
+  const [pane, setPane] = useState<Pane>(() => recall('train-pane', oneOf(PANES.map(([id]) => id))) ?? 'finger')
   const [routine, setRoutine] = useState<{ plan: DailyStep[]; at: number; run: number } | null>(null)
   const [routineNote, setRoutineNote] = useState('')
   const startRoutine = () => {
@@ -70,7 +73,8 @@ export function TrainTab({ active, keyboardEnabled, latencyOffsetMs, piece, onSa
   const bind = useCallback((next: (event: PlayedEvent) => void) => {
     push.current = next
   }, [])
-  const onRange = useCallback((low: number, high: number) => {
+  const onRange = useCallback((from: number, to: number) => {
+    const { low, high } = whiteEdges(from, to)
     setKeyRange((prev) => (prev.low === low && prev.high === high ? prev : { low, high }))
   }, [])
 
@@ -124,7 +128,7 @@ export function TrainTab({ active, keyboardEnabled, latencyOffsetMs, piece, onSa
     <section className="panel train">
       <div className="segmented train-switch" role="tablist" aria-label="训练">
         {PANES.map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={pane === id} onClick={() => { setRoutine(null); setPane(id) }}>{label}</button>
+          <button key={id} type="button" role="tab" aria-selected={pane === id} onClick={() => { setRoutine(null); setPane(id); remember('train-pane', id) }}>{label}</button>
         ))}
       </div>
       <div className="recent" aria-label="今日基本功">
@@ -133,6 +137,7 @@ export function TrainTab({ active, keyboardEnabled, latencyOffsetMs, piece, onSa
           : <button type="button" onClick={startRoutine} title="指法、音阶、和弦各一条，挑还没弹干净的">今日基本功</button>}
         {routineNote && <span className="device-note">{routineNote}</span>}
       </div>
+      {notice}
       {pane === 'sight' && <SightPanel {...shared} onCheckpoint={onCheckpoint} />}
       {pane === 'rhythm' && <RhythmPanel {...shared} piece={piece} />}
       {technique && (
