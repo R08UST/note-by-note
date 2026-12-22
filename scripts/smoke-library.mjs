@@ -171,17 +171,23 @@ if (readFileSync(mutopiaPath, 'utf8').trim()) {
 const methodsPath = path.join(root, 'public/pieces/method.json')
 const methods = JSON.parse(readFileSync(methodsPath, 'utf8'))
 const methodJobs = methods.map((piece) => ({ id: piece.id, path: path.join(root, 'public', piece.file) }))
-const methodList = path.join(tmpdir(), 'library-methods.json')
-writeFileSync(methodList, JSON.stringify(methodJobs))
-const methodChild = spawnSync(process.execPath, [path.join(root, 'scripts/audit-batch.mjs'), methodList], {
-  encoding: 'utf8',
-  maxBuffer: 8 * 1024 * 1024,
-})
-if (methodChild.status !== 0) {
-  console.error(methodChild.stderr)
-  throw new Error('method audit failed')
+const methodResults = []
+// One process per 8 scores: Hanon and Beyer are a full method book now and a whole shelf in
+// one process runs out of heap.
+for (let start = 0; start < methodJobs.length; start += 8) {
+  const methodList = path.join(tmpdir(), `library-methods-${start}.json`)
+  writeFileSync(methodList, JSON.stringify(methodJobs.slice(start, start + 8)))
+  const methodChild = spawnSync(process.execPath, [path.join(root, 'scripts/audit-batch.mjs'), methodList], {
+    encoding: 'utf8',
+    maxBuffer: 8 * 1024 * 1024,
+  })
+  if (methodChild.status !== 0) {
+    console.error(methodChild.stderr)
+    throw new Error('method audit failed')
+  }
+  methodResults.push(...JSON.parse(methodChild.stdout))
 }
-const methodChecked = new Map(JSON.parse(methodChild.stdout).map((item) => [item.id, item]))
+const methodChecked = new Map(methodResults.map((item) => [item.id, item]))
 const methodFailed = methods.filter((piece) => methodChecked.get(piece.id)?.error || methodChecked.get(piece.id)?.notes < 1)
 if (methodFailed.length) {
   console.log(JSON.stringify(methodFailed.map((piece) => ({ id: piece.id, error: methodChecked.get(piece.id)?.error }))))
