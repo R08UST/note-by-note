@@ -128,6 +128,8 @@ export class Judge {
   private readonly options: ResolvedJudgeOptions
   private readonly open: OpenNote[]
   private readonly _judgements: Judgement[] = []
+  /** The latest time judged so far, with the latency removed. */
+  private clockMs = Number.NEGATIVE_INFINITY
 
   constructor(notes: ScoreNote[], options: JudgeOptions) {
     this.options = resolveJudgeOptions(options)
@@ -177,9 +179,14 @@ export class Judge {
       .map((note) => note.note)
   }
 
-  /** Finished once every required strike is accounted for. An optional one may remain. */
+  /**
+   * Finished once every required strike is accounted for. An optional one may remain. A note a wrong
+   * key took stays open until its window ends, so the last note can be corrected like any other.
+   */
   done(): boolean {
-    return this.open.every((note) => note.matched || note.note.optional)
+    return this.open.every(
+      (note) => note.note.optional || note.hit || (note.matched && note.expectedMs + note.lateMs < this.clockMs),
+    )
   }
 
   push(event: PlayedEvent): Judgement[] {
@@ -236,14 +243,19 @@ export class Judge {
     return produced
   }
 
-  /** Mark every still-open note whose late window ended before `timeMs` as a miss. */
+  /**
+   * Mark every still-open note whose late window ended before `timeMs` as a miss. `timeMs` is the same
+   * clock the keys are stamped on, so the latency comes off here too. Otherwise a window would close
+   * that much early, and a last note played slightly late would end the take as a miss.
+   */
   advanceTo(timeMs: number): Judgement[] {
-    const produced = this.closeBefore(timeMs)
+    const produced = this.closeBefore(timeMs - this.options.latencyOffsetMs)
     this._judgements.push(...produced)
     return produced
   }
 
   private closeBefore(timeMs: number): Judgement[] {
+    this.clockMs = Math.max(this.clockMs, timeMs)
     const produced: Judgement[] = []
     for (const note of this.open) {
       if (note.matched) continue

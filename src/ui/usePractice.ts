@@ -736,7 +736,7 @@ export function usePractice({
             const absolute = runRef.current.originBeat + scoreMs / (60_000 / runRef.current.bpm)
             scoreRef.current?.setBeat(Math.max(runRef.current.entryBeat, absolute))
             const lastBeat = runRef.current.notes.reduce((max, note) => Math.max(max, note.beat), 0)
-            const endMs = (lastBeat * 60_000) / runRef.current.bpm + 250 + MISS_CUSHION_MS + 120
+            const endMs = (lastBeat * 60_000) / runRef.current.bpm + 250 + MISS_CUSHION_MS + 120 + Math.max(0, options.latencyOffsetMs)
             if (scoreMs > endMs || live.done()) {
               finishRef.current('done')
               return

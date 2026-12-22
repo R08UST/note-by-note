@@ -376,7 +376,7 @@ export function useDrill({
           recordRef.current(live.advanceTo(scoreMs - MISS_CUSHION_MS))
           scoreRef.current?.setBeat(scoreMs / (60_000 / runRef.current.bpm))
           const lastBeat = runRef.current.notes.reduce((max, note) => Math.max(max, note.beat + note.duration), 0)
-          const endMs = (lastBeat * 60_000) / runRef.current.bpm + 400
+          const endMs = (lastBeat * 60_000) / runRef.current.bpm + 400 + Math.max(0, runRef.current.latencyOffsetMs)
           if (scoreMs > endMs || live.done()) {
             finishRef.current('done')
             return

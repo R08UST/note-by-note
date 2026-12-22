@@ -149,9 +149,33 @@ describe('Judge', () => {
     expect(produced.map((item) => item.result)).toEqual(['miss', 'extra'])
   })
 
-  it('applies latencyOffsetMs to the event time, not the window clock', () => {
+  it('takes latencyOffsetMs off the event time', () => {
     const judge = new Judge([c], { bpm: 60, latencyOffsetMs: 100 })
     expect(judge.push(on(60, 300))[0]).toMatchObject({ result: 'hit', offsetMs: 200 })
+  })
+
+  it('takes the latency off the clock that closes windows too, so a late last note still counts', () => {
+    // The window ends 250 ms after the beat. With 140 ms of latency that is 390 ms on the raw clock.
+    const judge = new Judge([c], { bpm: 60, latencyOffsetMs: 140 })
+    expect(judge.advanceTo(330)).toEqual([])
+    expect(judge.done()).toBe(false)
+    expect(judge.push(on(60, 340)).map((item) => item.result)).toEqual(['hit'])
+    expect(judge.done()).toBe(true)
+    const missed = new Judge([c], { bpm: 60, latencyOffsetMs: 140 })
+    expect(missed.advanceTo(400).map((item) => item.result)).toEqual(['miss'])
+    expect(missed.done()).toBe(true)
+  })
+
+  it('leaves a last note open for the right key after a wrong one, until its window ends', () => {
+    const judge = new Judge([c], { bpm: 60 })
+    expect(judge.push(on(61, 20))[0]).toMatchObject({ result: 'wrong' })
+    expect(judge.done()).toBe(false)
+    expect(judge.push(on(60, 150))[0]).toMatchObject({ result: 'hit' })
+    expect(judge.done()).toBe(true)
+    const uncorrected = new Judge([c], { bpm: 60 })
+    uncorrected.push(on(61, 20))
+    expect(uncorrected.advanceTo(260)).toEqual([])
+    expect(uncorrected.done()).toBe(true)
   })
 
   it('emits a miss and an extra when the event itself is past the window', () => {
